@@ -2,7 +2,7 @@ import { calcularCaixaFinal, calcularLucro } from "@/lib/financeiro";
 import { toDateString } from "@/lib/format";
 import { getSupabase } from "@/lib/supabase";
 import type { Dia, ResumoDia } from "@/types";
-import { buscarResumoCofre, COFRE_HABILITADO } from "@/services/cofre.service";
+import { buscarResumoCofre, COFRE_HABILITADO, garantirDiaAtualComCofre, validarConfiguracaoCofre } from "@/services/cofre.service";
 
 /** Data civil local no formato YYYY-MM-DD. */
 export function dataCivilLocal(ref: Date = new Date()): string {
@@ -42,9 +42,12 @@ export async function obterOuCriarDiaPorData(
   data?: string,
   caixaInicial?: number
 ): Promise<Dia> {
+  await validarConfiguracaoCofre();
   const dataAlvo = data ?? dataCivilLocal();
   const existente = await buscarDiaPorData(dataAlvo);
   if (existente) {
+    // Zero é um saldo válido; nunca recarregá-lo ao usar o cofre.
+    if (COFRE_HABILITADO) return existente;
     // Corrige dias criados sem carregar o saldo (após remoção do abrir caixa)
     if (Number(existente.caixa_inicial) === 0 && caixaInicial === undefined) {
       const carregado = await calcularCaixaCarregado(dataAlvo);
@@ -59,6 +62,16 @@ export async function obterOuCriarDiaPorData(
       }
     }
     return existente;
+  }
+
+  if (COFRE_HABILITADO) {
+    if (dataAlvo !== dataCivilLocal()) throw new Error("Dia anterior não encontrado. É necessário reconciliar o caixa antes de lançar neste dia.");
+    if (caixaInicial !== undefined) throw new Error("Com cofre habilitado o caixa inicial é calculado pelo servidor.");
+    const id = await garantirDiaAtualComCofre();
+    const { data: criado, error } = await getSupabase().from("dias").select("*").eq("id", id).single();
+    if (error) throw error;
+    if (criado.data !== dataAlvo) throw new Error("A data local difere da data do caixa em Fortaleza. Atualize a página.");
+    return criado;
   }
 
   let caixa = caixaInicial;
@@ -93,6 +106,7 @@ export async function obterOuCriarDiaPorData(
  * Usa caixa_final gravado quando existir.
  */
 export async function calcularValorCaixaDoDia(dia: Dia): Promise<number> {
+  await validarConfiguracaoCofre();
   if (!COFRE_HABILITADO && dia.caixa_final != null) {
     return Number(dia.caixa_final);
   }
@@ -139,6 +153,7 @@ export async function iniciarDia(caixaInicial: number): Promise<Dia> {
 }
 
 export async function calcularResumoDia(diaId: string): Promise<ResumoDia> {
+  await validarConfiguracaoCofre();
   const { data: dia, error: diaError } = await getSupabase()
     .from("dias")
     .select("*")

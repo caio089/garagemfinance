@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DashboardCharts } from "@/components/dashboard/dashboard-charts";
 import { ExportarRelatorioButtons } from "@/components/relatorios/exportar-relatorio-buttons";
 import { ListaMovimentosDia } from "@/components/relatorios/lista-movimentos-dia";
@@ -23,10 +23,9 @@ import {
   inicioSemana,
   toDateString,
 } from "@/lib/format";
-import { calcularCaixaFinal } from "@/lib/financeiro";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
-import { buscarDiaDeHoje, dataCivilLocal } from "@/services/dias.service";
+import { buscarDiaDeHoje, calcularResumoDia, dataCivilLocal } from "@/services/dias.service";
 import { buscarEntradasDoDia } from "@/services/entradas.service";
 import { buscarSaidasDoDia } from "@/services/saidas.service";
 import {
@@ -95,21 +94,33 @@ export function RelatoriosPageContent() {
 
   const [loading, setLoading] = useState(true);
   const [loadingLista, setLoadingLista] = useState(false);
+  const [caixaFinalConfirmado, setCaixaFinalConfirmado] = useState<number | null>(null);
+  const [erroCaixa, setErroCaixa] = useState<string | null>(null);
+  const [erroDias, setErroDias] = useState<string | null>(null);
+  const pedidoMovimentos = useRef(0);
 
   const carregarMovimentos = useCallback(async (diaId: string) => {
+    const pedido = ++pedidoMovimentos.current;
     setLoadingLista(true);
+    setCaixaFinalConfirmado(null);
+    setErroCaixa(null);
     try {
-      const [e, s] = await Promise.all([
+      const [e, s, resumo] = await Promise.all([
         buscarEntradasDoDia(diaId),
         buscarSaidasDoDia(diaId),
+        calcularResumoDia(diaId),
       ]);
+      if (pedido !== pedidoMovimentos.current) return;
       setEntradas(e);
       setSaidas(s);
-    } catch {
+      setCaixaFinalConfirmado(resumo.caixaFinal);
+    } catch (erro) {
+      if (pedido !== pedidoMovimentos.current) return;
       setEntradas([]);
       setSaidas([]);
+      setErroCaixa(erro instanceof Error ? erro.message : "Não foi possível confirmar o caixa deste dia.");
     } finally {
-      setLoadingLista(false);
+      if (pedido === pedidoMovimentos.current) setLoadingLista(false);
     }
   }, []);
 
@@ -121,6 +132,7 @@ export function RelatoriosPageContent() {
         buscarDiasComResumo(),
       ]);
       setDiaHojeId(hoje?.id ?? null);
+      setErroDias(null);
       setDiasHistorico(historico);
 
       const inicial = hoje ?? historico[0] ?? null;
@@ -130,10 +142,11 @@ export function RelatoriosPageContent() {
         setEntradas([]);
         setSaidas([]);
       }
-    } catch {
+    } catch (erro) {
       setDiaAtivo(null);
       setEntradas([]);
       setSaidas([]);
+      setErroDias(erro instanceof Error ? erro.message : "Não foi possível carregar os dias.");
     } finally {
       setLoading(false);
     }
@@ -248,16 +261,12 @@ export function RelatoriosPageContent() {
   const totalEntradasDia = entradas.reduce((s, e) => s + Number(e.valor), 0);
   const totalSaidasDia = saidas.reduce((s, e) => s + Number(e.valor), 0);
   const caixaInicialDia = diaAtivo ? Number(diaAtivo.caixa_inicial) : 0;
-  const caixaFinalDia = diaAtivo
-    ? diaAtivo.caixa_final != null
-      ? Number(diaAtivo.caixa_final)
-      : calcularCaixaFinal(caixaInicialDia, totalEntradasDia, totalSaidasDia)
-    : 0;
+  const caixaFinalDia = caixaFinalConfirmado;
 
-  const exportDataDia: RelatorioExportData | null = diaAtivo
+  const exportDataDia: RelatorioExportData | null = diaAtivo && caixaFinalDia !== null
     ? {
         tipo: "diario",
-        dia: diaAtivo,
+        dia: { ...diaAtivo, caixa_final: caixaFinalDia },
         entradas,
         saidas,
         tituloPeriodo: formatDateLong(diaAtivo.data),
@@ -342,8 +351,7 @@ export function RelatoriosPageContent() {
           <div className="flex flex-col items-center gap-3 py-12 text-zinc-600">
             <Inbox className="h-10 w-10" />
             <p className="text-center text-sm">
-              Nenhum dia registrado ainda. Os movimentos aparecem aqui assim que
-              você registrar uma entrada, saída ou finalizar um carro na fila.
+              {erroDias ?? "Nenhum dia registrado ainda. Os movimentos aparecem aqui assim que você registrar uma entrada, saída ou finalizar um carro na fila."}
             </p>
           </div>
         ) : (
@@ -421,7 +429,7 @@ export function RelatoriosPageContent() {
                     resumo={resumoDiaDetalhado}
                     titulo="Resumo do Dia"
                     caixaInicial={caixaInicialDia}
-                    caixaFinal={caixaFinalDia}
+                    caixaFinal={caixaFinalDia ?? undefined}
                     caixaFinalLabel={
                       diaAtivo.caixa_final != null
                         ? "Caixa final"
@@ -429,6 +437,7 @@ export function RelatoriosPageContent() {
                     }
                   />
                 )}
+                {erroCaixa && <p role="alert" className="rounded-xl bg-amber-500/10 p-3 text-sm text-amber-300">{erroCaixa}</p>}
                 <DashboardCharts
                   totalEntradas={totalEntradasDia}
                   totalSaidas={totalSaidasDia}

@@ -18,8 +18,10 @@ import type {
   SaidaCategoria,
 } from "@/types";
 import { SAIDA_CATEGORIA_LABELS } from "@/types";
+import { validarConfiguracaoCofre } from "@/services/cofre.service";
 
 export async function buscarDiasParaRelatorio(): Promise<Dia[]> {
+  await validarConfiguracaoCofre();
   const { data, error } = await getSupabase()
     .from("dias")
     .select("*")
@@ -38,6 +40,7 @@ export async function buscarDiasPorPeriodo(
   inicio: string,
   fim: string
 ): Promise<Dia[]> {
+  await validarConfiguracaoCofre();
   const { data, error } = await getSupabase()
     .from("dias")
     .select("*")

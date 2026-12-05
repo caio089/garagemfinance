@@ -408,8 +408,8 @@ export function FilaPageContent() {
       } else {
         toast.success("Lavagem finalizada na fila.");
       }
-    } catch {
-      toast.error("Não foi possível finalizar.");
+    } catch (err) {
+      toast.error(mensagemDoErro(err, "Não foi possível finalizar."));
     }
   };
 

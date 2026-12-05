@@ -45,6 +45,28 @@ NEXT_PUBLIC_SUPABASE_URL=https://seu-projeto.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=sua-chave-anon
 ```
 
+#### Cofre e fila pública
+
+O cofre fica desativado por padrão. Antes de publicar o frontend desta versão,
+aplique e verifique as migrations de cofre e `20261205212841_garantir_dia_fila.sql`;
+o marcador de ativação é obrigatório mesmo com o cofre desativado. Confira também
+as migrations anteriores da fila e de clientes. Sem o marcador, os cálculos de caixa
+ficam indisponíveis para evitar um saldo incorreto.
+
+Para usar o cofre, configure autenticação Supabase para as contas financeiras,
+incluindo `app_metadata.financeiro = true`, e habilite `NEXT_PUBLIC_COFRE_ENABLED=true`
+no build. O login local antigo não fornece essa autorização. Para a fila pública
+criar o dia e finalizar carros nesse modo, habilite Anonymous Sign-Ins no projeto
+Supabase e configure `NEXT_PUBLIC_FILA_ANON_AUTH_ENABLED=true`. A sessão anônima
+da fila usa armazenamento separado e não substitui a sessão financeira. A criação
+de usuários anônimos exige atenção a limites, CAPTCHA e políticas RLS do projeto.
+
+Depois do primeiro depósito, não desative a flag nem volte para uma versão antiga:
+versões anteriores não consultam o marcador e podem mostrar ou gravar caixa errado.
+Interrompa operações durante o rollout e valide migrations, contas, virada de dia e
+relatórios antes de liberar depósitos. Escritas retroativas e clientes antigos ainda
+exigem reconciliação e controle operacional; o marcador não os corrige.
+
 ### 4. Executar
 
 ```bash

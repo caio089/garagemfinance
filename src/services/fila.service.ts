@@ -1,5 +1,6 @@
 import { getSupabase } from "@/lib/supabase";
 import { normalizarTelefone, salvarCliente } from "@/services/clientes.service";
+import { COFRE_HABILITADO, obterClienteFilaAutenticado, validarConfiguracaoCofre } from "@/services/cofre.service";
 import type { ClienteVeiculo, FilaLavagemItem, FilaLavagemStatus } from "@/types";
 
 export type ModeloFila = "hatch" | "sedan" | "suv" | "camionete" | "camionete_dupla";
@@ -422,6 +423,18 @@ export async function finalizarItemFila(id: string): Promise<{
   item: FilaLavagemItem;
   entrouNoRelatorio: boolean;
 }> {
+  await validarConfiguracaoCofre();
+  if (COFRE_HABILITADO) {
+    const cliente = await obterClienteFilaAutenticado();
+    const { error } = await cliente.rpc("finalizar_fila_com_entrada", { p_fila_id: id });
+    if (error) {
+      if (error.code === "PGRST202") throw new Error("A migration de finalização segura da fila ainda não foi aplicada.");
+      throw error;
+    }
+    const { data, error: erroBusca } = await getSupabase().from("fila_lavagem").select("*").eq("id", id).single();
+    if (erroBusca) throw erroBusca;
+    return { item: mapFila(data), entrouNoRelatorio: true };
+  }
   const { data: atual, error: erroBusca } = await getSupabase()
     .from("fila_lavagem")
     .select("*")

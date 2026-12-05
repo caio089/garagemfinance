@@ -32,7 +32,7 @@ export function exportarRelatorioExcel(data: RelatorioExportData) {
     const entradasTotal = totalEntradas(data.entradas);
     const saidasTotal = totalSaidas(data.saidas);
     const saldo = calcularSaldoDiario(entradasTotal, saidasTotal);
-    const caixaFinal = calcularCaixaFinal(
+    const caixaFinal = data.dia.caixa_final ?? calcularCaixaFinal(
       Number(data.dia.caixa_inicial),
       entradasTotal,
       saidasTotal

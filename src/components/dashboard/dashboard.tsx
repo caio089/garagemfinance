@@ -44,6 +44,7 @@ export function Dashboard() {
   const [cofre, setCofre] = useState<ResumoCofre | null>(null);
   const [avisoCofre, setAvisoCofre] = useState<string | null>(null);
   const [erroPainel, setErroPainel] = useState(false);
+  const [mensagemErroPainel, setMensagemErroPainel] = useState<string | null>(null);
 
   const aplicarMock = useCallback(() => {
     setTodasEntradas(mockEntradas);
@@ -100,6 +101,7 @@ export function Dashboard() {
       setCofre(resumoCofre);
       setDiaId(dia.id);
       setErroPainel(false);
+      setMensagemErroPainel(null);
 
       setEntradas(entradasRecentes);
       setSaidas(saidasRecentes);
@@ -116,7 +118,7 @@ export function Dashboard() {
         valorEmCaixa: calcularValorEmCaixa(caixaInicial, totalE, totalS) - (resumoCofre?.transferidoNoDia ?? 0),
       });
       return !COFRE_HABILITADO || resumoCofre !== null;
-    } catch {
+    } catch (erro) {
       setEntradas([]);
       setSaidas([]);
       setTodasEntradas([]);
@@ -125,6 +127,7 @@ export function Dashboard() {
       setCofre(null);
       setMetrics(null);
       setErroPainel(true);
+      setMensagemErroPainel(erro instanceof Error ? erro.message : "Não foi possível atualizar o painel. Os saldos estão indisponíveis.");
       setAvisoCofre(null);
       return false;
     } finally {
@@ -153,7 +156,7 @@ export function Dashboard() {
 
       {erroPainel && !loading ? (
         <div role="alert" className="rounded-xl border border-rose-500/30 p-4 text-sm text-rose-300">
-          Não foi possível atualizar o painel. Os saldos estão indisponíveis.
+          {mensagemErroPainel ?? "Não foi possível atualizar o painel. Os saldos estão indisponíveis."}
           <button type="button" onClick={() => void carregarDados()} className="ml-2 font-bold underline">Tentar novamente</button>
         </div>
       ) : <MetricCards metrics={metrics} loading={loading} valorCofre={cofre?.total ?? null} avisoCofre={avisoCofre} caixaIndisponivel={COFRE_HABILITADO && !cofre} />}
