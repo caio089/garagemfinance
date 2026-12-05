@@ -6,7 +6,7 @@ export interface ResumoCofre {
   transferidoNoDia: number;
 }
 
-/** Habilitar só após aplicar a migration e configurar login financeiro Supabase. */
+/** Habilitar só após aplicar as migrations e configurar autenticação anônima. */
 export const COFRE_HABILITADO = process.env.NEXT_PUBLIC_COFRE_ENABLED === "true";
 
 /** Falha fechado se não puder confirmar que o modo legado continua seguro. */
@@ -60,12 +60,9 @@ export class TransferenciaRecusada extends Error {}
 
 /** Não trata erro de acesso como saldo zero: os valores seriam incorretos. */
 export async function buscarResumoCofre(diaId: string): Promise<ResumoCofre> {
-  const { data: auth, error: authError } = await getSupabase().auth.getUser();
-  if (authError || auth.user?.app_metadata?.financeiro !== true) {
-    throw new Error("Cofre indisponível: entre com uma conta financeira autorizada no Supabase.");
-  }
-  const { data, error } = await getSupabase().rpc("resumo_cofre", { p_dia_id: diaId }).single();
-  if (error || !data || typeof data !== "object") throw new Error("Cofre indisponível. Configure a migration e o acesso financeiro autenticado no Supabase.");
+  const cliente = await obterClienteFilaAutenticado();
+  const { data, error } = await cliente.rpc("resumo_cofre_operacional", { p_dia_id: diaId }).single();
+  if (error || !data || typeof data !== "object") throw new Error("Cofre indisponível. Verifique as migrations e a autenticação anônima do Supabase.");
   const row = data as { total: number | string; transferido_no_dia: number | string };
   const total = Number(row.total);
   const transferidoNoDia = Number(row.transferido_no_dia);
@@ -77,7 +74,8 @@ export async function transferirParaCofre(diaId: string, valor: number, operacao
   if (!Number.isFinite(valor) || valor <= 0 || Math.abs(valor * 100 - Math.round(valor * 100)) > 1e-7) {
     throw new Error("Informe um valor válido.");
   }
-  const { error } = await getSupabase().rpc("transferir_para_cofre", { p_dia_id: diaId, p_valor: valor, p_operacao_id: operacaoId });
+  const cliente = await obterClienteFilaAutenticado();
+  const { error } = await cliente.rpc("transferir_cofre_operacional", { p_dia_id: diaId, p_valor: valor, p_operacao_id: operacaoId });
   if (error) {
     // A função consulta o identificador existente antes destas duas validações.
     // Uma tentativa previamente gravada retornaria sucesso, inclusive após virar o dia.
@@ -85,7 +83,7 @@ export async function transferirParaCofre(diaId: string, valor: number, operacao
       throw new TransferenciaRecusada(error.message);
     }
     if (error.code === "42501" || error.code === "PGRST202" || error.code === "PGRST301") {
-      throw new Error("Configure a migration do cofre e entre com uma conta autorizada no Supabase.");
+      throw new Error("Configure a migration do cofre e a autenticação anônima do Supabase.");
     }
     throw error;
   }

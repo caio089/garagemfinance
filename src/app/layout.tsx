@@ -2,7 +2,6 @@ import type { Metadata, Viewport } from "next";
 import { Outfit, JetBrains_Mono } from "next/font/google";
 import { SiteShell } from "@/components/layout/site-shell";
 import { AuthProvider } from "@/components/auth/auth-provider";
-import { AuthGate } from "@/components/auth/auth-gate";
 import "./globals.css";
 
 const outfit = Outfit({
@@ -50,11 +49,7 @@ export default function RootLayout({
     >
       <body className="ambient-bg min-h-full font-sans text-foreground antialiased">
         <AuthProvider>
-          {process.env.NEXT_PUBLIC_COFRE_ENABLED === "true" ? (
-            <AuthGate><SiteShell>{children}</SiteShell></AuthGate>
-          ) : (
-            <SiteShell>{children}</SiteShell>
-          )}
+          <SiteShell>{children}</SiteShell>
         </AuthProvider>
       </body>
     </html>

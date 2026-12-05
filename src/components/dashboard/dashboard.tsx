@@ -96,7 +96,7 @@ export function Dashboard() {
           setAvisoCofre(erro instanceof Error ? erro.message : "Cofre indisponível; saldo de caixa não pode ser confirmado.");
         }
       } else {
-        setAvisoCofre("Cofre não configurado. A transferência exige migration e acesso financeiro autenticado.");
+        setAvisoCofre("Cofre não configurado. A transferência exige migrations e autenticação anônima do Supabase.");
       }
       setCofre(resumoCofre);
       setDiaId(dia.id);

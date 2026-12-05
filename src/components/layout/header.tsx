@@ -7,7 +7,7 @@ import { useAuth } from "@/components/auth/auth-provider";
 import { toast } from "sonner";
 
 export function Header() {
-  const { logout } = useAuth();
+  const { logout, session } = useAuth();
   return (
     <motion.header
       initial={{ opacity: 0, y: -10 }}
@@ -25,7 +25,7 @@ export function Header() {
           <LiveClock />
         </div>
         <div className="flex items-center gap-2">
-        {process.env.NEXT_PUBLIC_COFRE_ENABLED === "true" && (
+        {process.env.NEXT_PUBLIC_COFRE_ENABLED === "true" && session && (
           <button type="button" onClick={() => { void logout().catch(() => toast.error("Não foi possível sair.")); }} className="rounded-lg border border-zinc-700 px-3 py-1 text-sm text-zinc-300">Sair</button>
         )}
         <Badge
