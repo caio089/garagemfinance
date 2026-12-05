@@ -6,9 +6,13 @@ export function normalizarTelefone(telefone: string): string {
 }
 
 export async function listarClientes(): Promise<Cliente[]> {
-  const { data, error } = await getSupabase().from("clientes").select("*").order("updated_at", { ascending: false });
-  if (error) throw error;
-  return data ?? [];
+  const resultado: Cliente[] = [];
+  for (let inicio = 0; ; inicio += 1000) {
+    const { data, error } = await getSupabase().from("clientes").select("*").order("id").range(inicio, inicio + 999);
+    if (error) throw error;
+    resultado.push(...(data ?? []));
+    if ((data?.length ?? 0) < 1000) return resultado;
+  }
 }
 
 export async function salvarCliente(params: { nome: string; whatsapp: string }): Promise<Cliente> {

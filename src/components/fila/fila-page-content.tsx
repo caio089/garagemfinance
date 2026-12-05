@@ -31,6 +31,7 @@ import { buscarPrecosLavagem } from "@/services/precos.service";
 import { listarServicosLavagem } from "@/services/servicos-lavagem.service";
 import {
   adicionarNaFila,
+  editarDadosFila,
   finalizarItemFila,
   excluirItemFilaFinalizado,
   atualizarStatusFila,
@@ -65,6 +66,7 @@ function encontrarServicoPorModelo(
     hatch: ["hatch"],
     sedan: ["sedan"],
     suv: ["suv"],
+    camionete_dupla: ["caminhonete (cd)", "camionete (cd)", "cabine dupla"],
     camionete: [
       "camionete",
       "caminhonete",
@@ -79,6 +81,7 @@ function encontrarServicoPorModelo(
   return (
     lista.find((s) => {
       const nome = s.nome.toLowerCase();
+      if (modelo === "camionete" && (nome.includes("cabine dupla") || nome.includes("(cd)"))) return false;
       return termos.some((t) => nome.includes(t));
     }) ?? null
   );
@@ -97,7 +100,8 @@ export function FilaPageContent() {
     hatch: 55,
     sedan: 55,
     suv: 70,
-    camionete: 80,
+    camionete: 60,
+    camionete_dupla: 80,
   });
   const [filaAtiva, setFilaAtiva] = useState<FilaLavagemItem[]>([]);
   const [finalizados, setFinalizados] = useState<FilaLavagemItem[]>([]);
@@ -105,6 +109,8 @@ export function FilaPageContent() {
   const [salvando, setSalvando] = useState(false);
   const [aba, setAba] = useState<AbaFila>("lavando");
   const [mostrarCadastro, setMostrarCadastro] = useState(false);
+  const [editando, setEditando] = useState<FilaLavagemItem | null>(null);
+  const [editCarro, setEditCarro] = useState("");
 
   /** Tipos Hatch/Sedan/SUV/Caminhonete (CS) selecionados */
   const [modelosSelecionados, setModelosSelecionados] = useState<ModeloFila[]>(
@@ -132,7 +138,7 @@ export function FilaPageContent() {
   const valorModelos = useMemo(() => {
     return modelosSelecionados.reduce((sum, modelo) => {
       const match = encontrarServicoPorModelo(servicos, modelo);
-      return sum + (match ? Number(match.valor) : precosModelo[modelo] ?? 0);
+      return sum + (modelo === "camionete" || modelo === "camionete_dupla" ? precosModelo[modelo] : match ? Number(match.valor) : precosModelo[modelo] ?? 0);
     }, 0);
   }, [modelosSelecionados, servicos, precosModelo]);
 
@@ -222,7 +228,8 @@ export function FilaPageContent() {
         hatch: Number(precos.hatch) || 55,
         sedan: Number(precos.sedan) || 55,
         suv: Number(precos.suv) || 70,
-        camionete: Number(precos.camionete) || 80,
+        camionete: 60,
+        camionete_dupla: 80,
       });
     } catch (err) {
       const msg = mensagemDoErro(err, "Erro ao carregar a fila.");
@@ -249,6 +256,26 @@ export function FilaPageContent() {
     setPolimento(false);
     setServicoExtraInput("");
     setDescricaoExtra("");
+  };
+
+  const abrirEdicao = (item: FilaLavagemItem) => {
+    setEditando(item);
+    setEditCarro(item.placa);
+  };
+
+  const salvarEdicao = async () => {
+    if (!editando) return;
+    setSalvando(true);
+    try {
+      await editarDadosFila(editando.id, { nomeCarro: editCarro });
+      setEditando(null);
+      await carregarListas();
+      toast.success("Dados atualizados.");
+    } catch (err) {
+      toast.error(mensagemDoErro(err, "Não foi possível editar."));
+    } finally {
+      setSalvando(false);
+    }
   };
 
   const handleSubmit = async () => {
@@ -442,6 +469,7 @@ export function FilaPageContent() {
                 </div>
 
                 <div className="mt-3 flex flex-wrap gap-2">
+                  <button type="button" onClick={() => abrirEdicao(item)} className="rounded-xl bg-zinc-700 px-4 py-3 text-sm font-bold text-white">Editar nome do carro</button>
                   <button
                     type="button"
                     onClick={() => void handleFinalizar(item.id)}
@@ -525,6 +553,15 @@ export function FilaPageContent() {
       </p>
 
       <AnimatePresence>
+        {editando && (
+          <motion.div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/70 sm:items-center sm:p-4" onClick={() => setEditando(null)}>
+            <div role="dialog" aria-modal="true" aria-label="Editar dados do carro" onClick={(e) => e.stopPropagation()} className="w-full max-w-lg space-y-4 rounded-t-3xl bg-zinc-950 p-5 sm:rounded-3xl">
+              <h2 className="text-lg font-bold text-white">Editar dados do carro</h2>
+              <label className="block text-sm text-zinc-400">Nome do carro<input value={editCarro} onChange={(e) => setEditCarro(e.target.value)} className="mt-1 h-12 w-full rounded-xl border border-zinc-700 bg-zinc-900 px-4 text-white" /></label>
+              <div className="flex gap-2"><Button type="button" onClick={() => setEditando(null)} variant="outline">Cancelar</Button><Button type="button" disabled={salvando} onClick={() => void salvarEdicao()}>{salvando ? "Salvando..." : "Salvar"}</Button></div>
+            </div>
+          </motion.div>
+        )}
         {mostrarCadastro && (
           <motion.div
             initial={{ opacity: 0 }}
@@ -572,7 +609,7 @@ export function FilaPageContent() {
                     {MODELO_FILA_OPCOES.map((op) => {
                       const ativo = modelosSelecionados.includes(op.value);
                       const preco =
-                        encontrarServicoPorModelo(servicos, op.value)?.valor ??
+                        (op.value === "camionete" || op.value === "camionete_dupla" ? undefined : encontrarServicoPorModelo(servicos, op.value)?.valor) ??
                         precosModelo[op.value];
                       return (
                         <button

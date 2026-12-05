@@ -2,13 +2,14 @@ import { getSupabase } from "@/lib/supabase";
 import { salvarCliente } from "@/services/clientes.service";
 import type { ClienteVeiculo, FilaLavagemItem, FilaLavagemStatus } from "@/types";
 
-export type ModeloFila = "hatch" | "sedan" | "suv" | "camionete";
+export type ModeloFila = "hatch" | "sedan" | "suv" | "camionete" | "camionete_dupla";
 
 export const MODELO_FILA_OPCOES: { value: ModeloFila; label: string }[] = [
   { value: "hatch", label: "Hatch" },
   { value: "sedan", label: "Sedan" },
   { value: "suv", label: "SUV" },
   { value: "camionete", label: "Caminhonete (CS)" },
+  { value: "camionete_dupla", label: "Caminhonete (CD)" },
 ];
 
 export const MODELO_FILA_LABELS: Record<ModeloFila, string> = {
@@ -16,6 +17,7 @@ export const MODELO_FILA_LABELS: Record<ModeloFila, string> = {
   sedan: "Sedan",
   suv: "SUV",
   camionete: "Caminhonete (CS)",
+  camionete_dupla: "Caminhonete (CD)",
 };
 
 export function normalizarPlaca(placa: string): string {
@@ -72,13 +74,37 @@ export async function buscarClientePorPlaca(
 
 /** Lista completa de clientes (só painel financeiro). */
 export async function listarClientesVeiculos(): Promise<ClienteVeiculo[]> {
-  const { data, error } = await getSupabase()
-    .from("clientes_veiculos")
-    .select("*")
-    .order("updated_at", { ascending: false });
+  const resultado: ClienteVeiculo[] = [];
+  for (let inicio = 0; ; inicio += 1000) {
+    const { data, error } = await getSupabase().from("clientes_veiculos")
+      .select("*").order("id").range(inicio, inicio + 999);
+    if (error) throw error;
+    resultado.push(...(data ?? []).map(mapCliente));
+    if ((data?.length ?? 0) < 1000) return resultado;
+  }
+}
 
+/** Histórico completo da fila, incluindo cadastros feitos sem a tabela clientes. */
+export async function listarHistoricoClientesFila(): Promise<FilaLavagemItem[]> {
+  const resultado: FilaLavagemItem[] = [];
+  for (let inicio = 0; ; inicio += 1000) {
+    const { data, error } = await getSupabase().from("fila_lavagem")
+      .select("*").order("id").range(inicio, inicio + 999);
+    if (error) throw error;
+    resultado.push(...(data ?? []).map(mapFila));
+    if ((data?.length ?? 0) < 1000) return resultado;
+  }
+}
+
+/** Altera os dados de um atendimento ainda em andamento. */
+export async function editarDadosFila(id: string, params: { nomeCarro: string }): Promise<void> {
+  const nomeCarro = params.nomeCarro.trim();
+  if (!nomeCarro) throw new Error("Informe o nome do carro.");
+  const { data, error } = await getSupabase().from("fila_lavagem").update({
+    placa: nomeCarro.slice(0, 40),
+  }).eq("id", id).in("status", ["aguardando", "em_andamento"]).select("id").maybeSingle();
   if (error) throw error;
-  return (data ?? []).map(mapCliente);
+  if (!data) throw new Error("O atendimento não está mais em andamento. Atualize a fila.");
 }
 
 export async function upsertClienteVeiculo(params: {

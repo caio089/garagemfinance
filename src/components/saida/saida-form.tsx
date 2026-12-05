@@ -35,6 +35,7 @@ const categorias: {
 export function SaidaForm() {
   const router = useRouter();
   const [categoria, setCategoria] = useState<SaidaCategoria>("funcionario");
+  const [subcategoria, setSubcategoria] = useState("");
   const [valor, setValor] = useState("");
   const [descricao, setDescricao] = useState("");
   const [loading, setLoading] = useState(false);
@@ -43,6 +44,10 @@ export function SaidaForm() {
     const valorNumerico = parseCurrencyInput(valor);
     if (valorNumerico <= 0) {
       toast.error("Informe um valor válido.");
+      return;
+    }
+    if (categoria === "cozinha" && !subcategoria) {
+      toast.error("Selecione uma subcategoria de cozinha.");
       return;
     }
 
@@ -54,7 +59,9 @@ export function SaidaForm() {
         diaId: dia.id,
         categoria,
         valor: valorNumerico,
-        descricao: descricao || undefined,
+        descricao: categoria === "cozinha"
+          ? [subcategoria, descricao.trim()].filter(Boolean).join(" · ")
+          : descricao || undefined,
       });
 
       toast.success("Saída registrada!");
@@ -119,6 +126,19 @@ export function SaidaForm() {
             );
           })}
         </div>
+        {categoria === "cozinha" && (
+          <div className="space-y-2">
+            <Label className="block text-center text-zinc-400">Subcategoria de cozinha</Label>
+            <div className="grid grid-cols-2 gap-2">
+              {["Refrigerante", "Cerveja", "Carne", "Supermercado"].map((opcao) => (
+                <button key={opcao} type="button" onClick={() => setSubcategoria(opcao)}
+                  className={cn("rounded-xl border-2 px-3 py-3 text-sm font-semibold", subcategoria === opcao ? "border-rose-400 bg-rose-500/15 text-rose-300" : "border-zinc-800 bg-zinc-900 text-white")}>
+                  {opcao}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="space-y-2">

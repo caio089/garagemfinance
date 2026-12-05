@@ -20,9 +20,10 @@ import { SupabaseWarning } from "@/components/shared/supabase-warning";
 import {
   formatarWhatsappInput,
   listarClientesVeiculos,
-  normalizarWhatsapp,
+  listarHistoricoClientesFila,
 } from "@/services/fila.service";
-import type { ClienteVeiculo } from "@/types";
+import { listarClientes, normalizarTelefone } from "@/services/clientes.service";
+import type { Cliente, ClienteVeiculo, FilaLavagemItem } from "@/types";
 
 /** Cliente agregado pelo WhatsApp (referência principal). */
 interface ClientePorWhatsapp {
@@ -79,11 +80,11 @@ function mesmoDiaLocal(iso: string): boolean {
 }
 
 /** Agrupa veículos pelo WhatsApp — uma pessoa, vários carros. */
-function agruparPorWhatsapp(rows: ClienteVeiculo[]): ClientePorWhatsapp[] {
+function agruparPorWhatsapp(rows: ClienteVeiculo[], fila: FilaLavagemItem[], clientes: Cliente[]): ClientePorWhatsapp[] {
   const map = new Map<string, ClientePorWhatsapp>();
 
   for (const row of rows) {
-    const whatsapp = normalizarWhatsapp(row.whatsapp);
+    const whatsapp = normalizarTelefone(row.whatsapp);
     if (whatsapp.length < 10) continue;
 
     const existente = map.get(whatsapp);
@@ -113,6 +114,38 @@ function agruparPorWhatsapp(rows: ClienteVeiculo[]): ClientePorWhatsapp[] {
     }
   }
 
+  const visitasFila = new Map<string, number>();
+  for (const item of fila) {
+    const whatsapp = normalizarTelefone(item.whatsapp);
+    if (whatsapp.length < 10) continue;
+    if (item.status !== "cancelado") visitasFila.set(whatsapp, (visitasFila.get(whatsapp) ?? 0) + 1);
+    const cliente = map.get(whatsapp);
+    if (!cliente) {
+      map.set(whatsapp, { whatsapp, nome: item.nome_proprietario?.trim() || "Sem nome", placas: [], visitas: 0, created_at: item.created_at, updated_at: item.created_at });
+    } else {
+      if (new Date(item.created_at) > new Date(cliente.updated_at)) {
+        cliente.nome = item.nome_proprietario?.trim() || cliente.nome;
+        cliente.updated_at = item.created_at;
+      }
+      if (new Date(item.created_at) < new Date(cliente.created_at)) cliente.created_at = item.created_at;
+    }
+  }
+  // Os registros antigos podem representar os mesmos atendimentos da fila.
+  // Usa o maior histórico conhecido para não contar duas vezes.
+  for (const [whatsapp, visitas] of visitasFila) {
+    const cliente = map.get(whatsapp)!;
+    cliente.visitas = Math.max(cliente.visitas, visitas);
+  }
+  for (const row of clientes) {
+    const whatsapp = normalizarTelefone(row.whatsapp);
+    if (whatsapp.length < 10) continue;
+    const cliente = map.get(whatsapp);
+    if (!cliente) map.set(whatsapp, { whatsapp, nome: row.nome, placas: [], visitas: 0, created_at: row.created_at, updated_at: row.updated_at });
+    else if (new Date(row.updated_at) > new Date(cliente.updated_at)) {
+      cliente.nome = row.nome;
+      cliente.updated_at = row.updated_at;
+    }
+  }
   return Array.from(map.values());
 }
 
@@ -197,6 +230,9 @@ function labelUltimaVisita(iso: string): string {
 
 export function ClientesPageContent() {
   const [clientesRaw, setClientesRaw] = useState<ClienteVeiculo[]>([]);
+  const [historicoFila, setHistoricoFila] = useState<FilaLavagemItem[]>([]);
+  const [clientes, setClientes] = useState<Cliente[]>([]);
+  const [fontesIndisponiveis, setFontesIndisponiveis] = useState<string[]>([]);
   const [carregando, setCarregando] = useState(true);
   const [busca, setBusca] = useState("");
   const [filtro, setFiltro] = useState<FiltroCliente>("todos");
@@ -204,8 +240,12 @@ export function ClientesPageContent() {
   const carregar = useCallback(async () => {
     setCarregando(true);
     try {
-      const lista = await listarClientesVeiculos();
-      setClientesRaw(lista);
+      const [lista, fila, cadastros] = await Promise.allSettled([listarClientesVeiculos(), listarHistoricoClientesFila(), listarClientes()]);
+      setClientesRaw(lista.status === "fulfilled" ? lista.value : []);
+      setHistoricoFila(fila.status === "fulfilled" ? fila.value : []);
+      setClientes(cadastros.status === "fulfilled" ? cadastros.value : []);
+      const falhas = [lista.status === "rejected" && "veículos", fila.status === "rejected" && "fila", cadastros.status === "rejected" && "cadastros"].filter((fonte): fonte is string => Boolean(fonte));
+      setFontesIndisponiveis(falhas);
     } catch (err) {
       const msg =
         err instanceof Error
@@ -223,12 +263,12 @@ export function ClientesPageContent() {
   }, [carregar]);
 
   const agrupados = useMemo(
-    () => agruparPorWhatsapp(clientesRaw),
-    [clientesRaw]
+    () => agruparPorWhatsapp(clientesRaw, historicoFila, clientes),
+    [clientesRaw, historicoFila, clientes]
   );
 
   const filtrados = useMemo(() => {
-    let lista = aplicarFiltro(agrupados, filtro);
+    const lista = aplicarFiltro(agrupados, filtro);
     const q = busca.trim().toLowerCase();
     if (!q) return lista;
 
@@ -261,7 +301,7 @@ export function ClientesPageContent() {
         </div>
         <h1 className="text-2xl font-bold text-white lg:text-3xl">Clientes</h1>
         <p className="text-sm text-zinc-500">
-          Agrupados pelo WhatsApp · um número, todos os carros
+          Agrupados pelo WhatsApp · visitas estimadas por histórico
         </p>
       </div>
 
@@ -312,6 +352,7 @@ export function ClientesPageContent() {
           ? "Carregando..."
           : `${filtrados.length} cliente(s) · referência: WhatsApp`}
       </p>
+      {fontesIndisponiveis.length > 0 && <p role="alert" className="rounded-xl bg-amber-500/10 p-3 text-sm text-amber-300">Lista incompleta: não foi possível consultar {fontesIndisponiveis.join(", ")}.</p>}
 
       {carregando ? (
         <div className="flex items-center justify-center gap-2 py-16 text-zinc-500">
