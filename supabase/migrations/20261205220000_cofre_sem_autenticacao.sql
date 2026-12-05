@@ -46,6 +46,9 @@ END;
 $$;
 REVOKE ALL ON FUNCTION garagem_privado.garantir_dia_atual_fila() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION garagem_privado.garantir_dia_atual_fila() TO anon, authenticated;
+CREATE OR REPLACE FUNCTION public.garantir_dia_atual_fila()
+RETURNS uuid LANGUAGE sql SECURITY INVOKER SET search_path = ''
+AS $$ SELECT garagem_privado.garantir_dia_atual_fila() $$;
 REVOKE ALL ON FUNCTION public.garantir_dia_atual_fila() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.garantir_dia_atual_fila() TO anon, authenticated;
 
@@ -59,6 +62,11 @@ END;
 $$;
 REVOKE ALL ON FUNCTION garagem_privado.resumo_cofre_operacional(uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION garagem_privado.resumo_cofre_operacional(uuid) TO anon, authenticated;
+CREATE OR REPLACE FUNCTION public.resumo_cofre_operacional(p_dia_id uuid)
+RETURNS TABLE(total numeric, transferido_no_dia numeric)
+LANGUAGE sql SECURITY INVOKER SET search_path = '' AS $$
+  SELECT * FROM garagem_privado.resumo_cofre_operacional(p_dia_id)
+$$;
 REVOKE ALL ON FUNCTION public.resumo_cofre_operacional(uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.resumo_cofre_operacional(uuid) TO anon, authenticated;
 
@@ -97,6 +105,10 @@ END;
 $$;
 REVOKE ALL ON FUNCTION garagem_privado.transferir_cofre_operacional(uuid, numeric, uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION garagem_privado.transferir_cofre_operacional(uuid, numeric, uuid) TO anon, authenticated;
+CREATE OR REPLACE FUNCTION public.transferir_cofre_operacional(p_dia_id uuid, p_valor numeric, p_operacao_id uuid)
+RETURNS void LANGUAGE sql SECURITY INVOKER SET search_path = '' AS $$
+  SELECT garagem_privado.transferir_cofre_operacional(p_dia_id, p_valor, p_operacao_id)
+$$;
 REVOKE ALL ON FUNCTION public.transferir_cofre_operacional(uuid, numeric, uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.transferir_cofre_operacional(uuid, numeric, uuid) TO anon, authenticated;
 
