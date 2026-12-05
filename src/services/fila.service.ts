@@ -20,6 +20,25 @@ export const MODELO_FILA_LABELS: Record<ModeloFila, string> = {
   camionete_dupla: "Caminhonete (CD)",
 };
 
+/** Não oferecer cobrança duplicada quando o nome antigo é equivalente ou ambíguo. */
+export function servicoLegadoPodeSerIgual(nomeHistorico: string, opcao: { chave: string; nome: string }): boolean {
+  const normalizar = (texto: string) => texto.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+  const partes = nomeHistorico.split(" + ").map(normalizar);
+  if (partes.includes(normalizar(opcao.nome))) return true;
+  if (!opcao.chave.startsWith("m:")) return false;
+  const modelo = opcao.chave.slice(2) as ModeloFila;
+  return partes.some((parte) => {
+    if (modelo === "hatch") return parte.includes("hatch");
+    if (modelo === "sedan") return parte.includes("sedan");
+    if (modelo === "suv") return parte.includes("suv");
+    const caminhonete = /caminhonete|camionete|strada|saveiro|pickup/.test(parte);
+    if (!caminhonete) return false;
+    const simples = /\(cs\)|cabine simples/.test(parte);
+    const dupla = /\(cd\)|cabine dupla/.test(parte);
+    return modelo === "camionete" ? !dupla || simples : !simples || dupla;
+  });
+}
+
 export function normalizarPlaca(placa: string): string {
   return placa.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 7);
 }
@@ -120,7 +139,10 @@ export async function editarDadosFila(original: FilaLavagemItem, params: { nomeC
     query = original.servico_lavagem_id == null ? query.is("servico_lavagem_id", null) : query.eq("servico_lavagem_id", original.servico_lavagem_id);
   }
   const { data, error } = await query.select("id").maybeSingle();
-  if (error) throw error;
+  if (error) {
+    if (params.servico && (error.code === "42703" || error.code === "PGRST204")) throw new Error("A migration 010 é necessária para editar os serviços deste atendimento.");
+    throw error;
+  }
   if (!data) throw new Error("O atendimento mudou ou foi finalizado. Atualize a fila antes de editar novamente.");
 }
 
@@ -218,6 +240,19 @@ export function montarDescricaoServicoFila(params: {
 /** Preserva a diferença histórica, que pode incluir desconto, polimento e extra. */
 export function calcularTotalAposTrocaServico(item: FilaLavagemItem, novaBase: number): number {
   return Math.round((novaBase + item.servico_valor - Number(item.servico_valor_base ?? 0)) * 100) / 100;
+}
+
+/** Adição em cadastro antigo: conserva descrição, preço histórico e extras sem inferir desconto. */
+export function adicionarServicosAoHistorico(item: FilaLavagemItem, servicos: { nome: string; valor: number }[]) {
+  if (!servicos.length || servicos.some((s) => !s.nome.trim() || !Number.isFinite(s.valor) || s.valor < 0)) throw new Error("Selecione serviços com valores válidos.");
+  const adicional = servicos.reduce((soma, s) => soma + s.valor, 0);
+  const baseOriginal = Number(item.servico_valor_base ?? 0);
+  return {
+    nome: [item.servico_nome, ...servicos.map((s) => s.nome)].join(" + "),
+    valorBase: baseOriginal > 0 ? Math.round((baseOriginal + adicional) * 100) / 100 : baseOriginal,
+    valorTotal: Math.round((item.servico_valor + adicional) * 100) / 100,
+    servicoId: item.servico_lavagem_id,
+  };
 }
 
 export async function adicionarNaFila(params: {

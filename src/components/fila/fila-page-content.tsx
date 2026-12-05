@@ -33,6 +33,8 @@ import { listarServicosLavagem } from "@/services/servicos-lavagem.service";
 import { normalizarTelefone } from "@/services/clientes.service";
 import {
   adicionarNaFila,
+  adicionarServicosAoHistorico,
+  servicoLegadoPodeSerIgual,
   calcularTotalAposTrocaServico,
   editarDadosFila,
   editarFilaFinalizada,
@@ -121,6 +123,7 @@ export function FilaPageContent() {
   const [editServicosOriginais, setEditServicosOriginais] = useState<string[]>([]);
   const [editSufixos, setEditSufixos] = useState<string[]>([]);
   const [editServicosErro, setEditServicosErro] = useState<string | null>(null);
+  const [editNovosLegados, setEditNovosLegados] = useState<string[]>([]);
 
   /** Tipos Hatch/Sedan/SUV/Caminhonete (CS) selecionados */
   const [modelosSelecionados, setModelosSelecionados] = useState<ModeloFila[]>(
@@ -269,6 +272,7 @@ export function FilaPageContent() {
   };
 
   const abrirEdicao = (item: FilaLavagemItem) => {
+    setEditNovosLegados([]);
     setEditando(item);
     setEditCarro(item.placa);
     setEditNome(item.nome_proprietario);
@@ -306,18 +310,29 @@ export function FilaPageContent() {
     ...servicosAdicionais.filter((s) => servicosAdicionais.filter((outro) => outro.nome === s.nome).length === 1).map((s) => ({ chave: `s:${s.id}`, nome: s.nome, valor: Number(s.valor), id: s.id })),
   ];
   const editServicosMudaram = editServicos.length !== editServicosOriginais.length || editServicos.some((id) => !editServicosOriginais.includes(id));
+  const editSomenteAdicao = editServicosMudaram && editServicosOriginais.every((id) => editServicos.includes(id));
+  const editServicosAdicionados = opcoesEdicao.filter((op) => editServicos.includes(op.chave) && !editServicosOriginais.includes(op.chave));
   const editBase = opcoesEdicao.filter((op) => editServicos.includes(op.chave)).reduce((soma, op) => soma + op.valor, 0);
-  const editTotal = editando ? calcularTotalAposTrocaServico(editando, editBase) : 0;
+  const editTotal = editando ? editSomenteAdicao ? adicionarServicosAoHistorico(editando, editServicosAdicionados).valorTotal : calcularTotalAposTrocaServico(editando, editBase) : 0;
+  const opcoesNovasLegado = opcoesEdicao.filter((op) => !editando || !servicoLegadoPodeSerIgual(editando.servico_nome, op));
+  const editAdicoesLegadas = opcoesNovasLegado.filter((op) => editNovosLegados.includes(op.chave));
+  const editTotalLegado = editando ? Math.round((editando.servico_valor + editAdicoesLegadas.reduce((soma, op) => soma + op.valor, 0)) * 100) / 100 : 0;
 
   const salvarEdicao = async () => {
     if (!editando) return;
     setSalvando(true);
     try {
       let servico: { nome: string; valorBase: number; valorTotal: number; servicoId: string | null } | undefined;
-      if (editServicosMudaram) {
+      if (editServicosErro && editAdicoesLegadas.length) {
+        servico = adicionarServicosAoHistorico(editando, editAdicoesLegadas);
+      } else if (editServicosMudaram) {
         if (editServicosErro || !editServicos.length || editTotal < 0) throw new Error("Selecione serviços válidos e confira o valor total.");
-        const selecionados = opcoesEdicao.filter((op) => editServicos.includes(op.chave));
-        servico = { nome: [...selecionados.map((op) => op.nome), ...editSufixos].join(" + "), valorBase: editBase, valorTotal: editTotal, servicoId: selecionados[0]?.id ?? null };
+        if (editSomenteAdicao) {
+          servico = adicionarServicosAoHistorico(editando, editServicosAdicionados);
+        } else {
+          const selecionados = opcoesEdicao.filter((op) => editServicos.includes(op.chave));
+          servico = { nome: [...selecionados.map((op) => op.nome), ...editSufixos].join(" + "), valorBase: editBase, valorTotal: editTotal, servicoId: selecionados[0]?.id ?? null };
+        }
       }
       const dados = { nomeCarro: editCarro, nomeProprietario: editNome, whatsapp: editWhats, servico };
       if (editando.status === "finalizado") await editarFilaFinalizada(editando, dados);
@@ -618,8 +633,14 @@ export function FilaPageContent() {
               <label className="block text-sm text-zinc-400">WhatsApp<input value={editWhats} onChange={(e) => setEditWhats(formatarWhatsappInput(e.target.value))} type="tel" className="mt-1 h-12 w-full rounded-xl border border-zinc-700 bg-zinc-900 px-4 text-white" /></label>
               <div className="space-y-2">
                 <p className="text-sm text-zinc-300">Serviços</p>
-                {editServicosErro ? <p role="alert" className="text-sm text-amber-300">{editServicosErro}</p> : <>
-                  <p className="text-xs text-zinc-400">Ao alterar a seleção, os preços atuais serão aplicados. Polimento, extra e ajuste/desconto anterior serão preservados.</p>
+                {editServicosErro ? <>
+                  <p role="alert" className="text-sm text-amber-300">{editServicosErro}</p>
+                  <p className="text-xs text-zinc-400">Você pode adicionar serviços sem alterar o histórico. Opções que parecem já registradas ficam ocultas para evitar cobrança duplicada. Remover ou substituir itens antigos exige conferir os valores originais; após adicionar, este atendimento continua no modo de histórico.</p>
+                  <p className="text-sm text-zinc-300">Atualmente: {editando.servico_nome} · {formatCurrency(editando.servico_valor)}</p>
+                  <div className="grid grid-cols-2 gap-2">{opcoesNovasLegado.map((op) => <button key={op.chave} type="button" aria-pressed={editNovosLegados.includes(op.chave)} onClick={() => setEditNovosLegados((atual) => atual.includes(op.chave) ? atual.filter((id) => id !== op.chave) : [...atual, op.chave])} className={cn("rounded-xl border-2 p-3 text-left text-sm", editNovosLegados.includes(op.chave) ? "border-amber-400 text-amber-300" : "border-zinc-800 text-white")}><span className="block font-semibold">{op.nome}</span><span className="text-xs text-zinc-400">+ {formatCurrency(op.valor)}</span></button>)}</div>
+                  <p className="text-sm text-zinc-300">Novo total: <strong className="text-amber-300">{formatCurrency(editTotalLegado)}</strong></p>
+                </> : <>
+                  <p className="text-xs text-zinc-400">Ao adicionar, o preço original é mantido e o novo serviço é somado. Ao remover ou substituir, a seleção passa a usar os preços atuais. Polimento, extra e ajuste/desconto anterior serão preservados. Após adicionar, itens com extra ou polimento poderão ficar no modo de histórico.</p>
                   <div className="grid grid-cols-2 gap-2">{opcoesEdicao.map((op) => <button key={op.chave} type="button" aria-pressed={editServicos.includes(op.chave)} onClick={() => setEditServicos((atual) => atual.includes(op.chave) ? atual.filter((id) => id !== op.chave) : [...atual, op.chave])} className={cn("rounded-xl border-2 p-3 text-left text-sm", editServicos.includes(op.chave) ? "border-amber-400 text-amber-300" : "border-zinc-800 text-white")}><span className="block font-semibold">{op.nome}</span><span className="text-xs text-zinc-400">{formatCurrency(op.valor)}</span></button>)}</div>
                   <p className="text-sm text-zinc-300">Total {editServicosMudaram ? "após alteração" : "original"}: <strong className="text-amber-300">{formatCurrency(editServicosMudaram ? editTotal : editando.servico_valor)}</strong></p>
                   {editServicosMudaram && editTotal < 0 && <p role="alert" className="text-sm text-rose-300">O ajuste anterior deixaria o total negativo. Escolha outros serviços.</p>}
