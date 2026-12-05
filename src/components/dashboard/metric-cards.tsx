@@ -17,6 +17,9 @@ import {
 interface MetricCardsProps {
   metrics: DashboardMetrics | null;
   loading: boolean;
+  valorCofre?: number | null;
+  avisoCofre?: string | null;
+  caixaIndisponivel?: boolean;
 }
 
 const secondaryCards = [
@@ -50,7 +53,7 @@ const secondaryCards = [
   },
 ];
 
-export function MetricCards({ metrics, loading }: MetricCardsProps) {
+export function MetricCards({ metrics, loading, valorCofre = null, avisoCofre = null, caixaIndisponivel = false }: MetricCardsProps) {
   if (loading) {
     return (
       <div className="space-y-3 lg:space-y-4">
@@ -77,13 +80,13 @@ export function MetricCards({ metrics, loading }: MetricCardsProps) {
         <Card className="surface-hero border-0 ring-0">
           <CardContent className="relative overflow-hidden p-5 sm:p-6 lg:p-7">
             <div className="pointer-events-none absolute -right-8 -top-8 h-40 w-40 rounded-full bg-amber-400/10 blur-3xl" />
-            <div className="relative flex items-start justify-between gap-4">
+            <div className="relative flex flex-wrap items-start justify-between gap-4">
               <div className="min-w-0 space-y-2">
                 <p className="text-xs font-semibold uppercase tracking-[0.14em] text-amber-400/80">
                   Valor em caixa
                 </p>
                 <p className="text-display text-3xl font-bold tabular-nums text-white sm:text-4xl lg:text-5xl">
-                  {formatCurrency(valorEmCaixa)}
+                  {caixaIndisponivel ? "Indisponível" : formatCurrency(valorEmCaixa)}
                 </p>
                 <p className="text-sm text-zinc-400">
                   Saldo do dia{" "}
@@ -97,8 +100,12 @@ export function MetricCards({ metrics, loading }: MetricCardsProps) {
                     {formatCurrency(saldoDiario)}
                   </span>
                   <span className="text-zinc-600"> · </span>
-                  caixa inicial + saldo
+                  caixa inicial + saldo {valorCofre !== null ? "− transferências ao cofre" : ""}
                 </p>
+              </div>
+              <div className="min-w-0 space-y-2">
+                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-amber-400/80">Valor em cofre</p>
+                <p className="text-display text-2xl font-bold tabular-nums text-white sm:text-3xl">{valorCofre === null ? "Indisponível" : formatCurrency(valorCofre)}</p>
               </div>
               <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-amber-400/15 sm:h-14 sm:w-14">
                 <Banknote className="h-6 w-6 text-amber-400 sm:h-7 sm:w-7" />
@@ -106,6 +113,7 @@ export function MetricCards({ metrics, loading }: MetricCardsProps) {
             </div>
           </CardContent>
         </Card>
+        {avisoCofre && <p role="alert" className="mt-2 text-sm text-amber-400">{avisoCofre}</p>}
       </motion.div>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">

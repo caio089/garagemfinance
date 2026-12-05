@@ -7,6 +7,7 @@ import { MetricCards } from "@/components/dashboard/metric-cards";
 import { RecentMovements } from "@/components/dashboard/recent-movements";
 import { DashboardCharts } from "@/components/dashboard/dashboard-charts";
 import { obterOuCriarDiaPorData } from "@/services/dias.service";
+import { buscarResumoCofre, COFRE_HABILITADO, transferirParaCofre, type ResumoCofre } from "@/services/cofre.service";
 import {
   buscarEntradasDoDia,
   buscarEntradasRecentes,
@@ -24,6 +25,7 @@ import {
 } from "@/lib/financeiro";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import { SupabaseWarning } from "@/components/shared/supabase-warning";
+import { toast } from "sonner";
 import {
   USE_MOCK_DASHBOARD,
   mockEntradas,
@@ -38,6 +40,10 @@ export function Dashboard() {
   const [todasSaidas, setTodasSaidas] = useState<Saida[]>([]);
   const [metrics, setMetrics] = useState<DashboardMetrics | null>(null);
   const [loading, setLoading] = useState(true);
+  const [diaId, setDiaId] = useState<string | null>(null);
+  const [cofre, setCofre] = useState<ResumoCofre | null>(null);
+  const [avisoCofre, setAvisoCofre] = useState<string | null>(null);
+  const [erroPainel, setErroPainel] = useState(false);
 
   const aplicarMock = useCallback(() => {
     setTodasEntradas(mockEntradas);
@@ -51,12 +57,12 @@ export function Dashboard() {
   const carregarDados = useCallback(async () => {
     if (USE_MOCK_DASHBOARD) {
       aplicarMock();
-      return;
+      return true;
     }
 
     if (!isSupabaseConfigured()) {
       setLoading(false);
-      return;
+      return false;
     }
 
     setLoading(true);
@@ -80,6 +86,21 @@ export function Dashboard() {
         buscarSaidasDoDia(dia.id),
       ]);
 
+      let resumoCofre: ResumoCofre | null = null;
+      if (COFRE_HABILITADO) {
+        try {
+          resumoCofre = await buscarResumoCofre(dia.id);
+          setAvisoCofre(null);
+        } catch (erro) {
+          setAvisoCofre(erro instanceof Error ? erro.message : "Cofre indisponível; saldo de caixa não pode ser confirmado.");
+        }
+      } else {
+        setAvisoCofre("Cofre não configurado. A transferência exige migration e acesso financeiro autenticado.");
+      }
+      setCofre(resumoCofre);
+      setDiaId(dia.id);
+      setErroPainel(false);
+
       setEntradas(entradasRecentes);
       setSaidas(saidasRecentes);
       setTodasEntradas(todasE);
@@ -92,27 +113,27 @@ export function Dashboard() {
         totalEntradas: totalE,
         totalSaidas: totalS,
         saldoDiario,
-        valorEmCaixa: calcularValorEmCaixa(caixaInicial, totalE, totalS),
+        valorEmCaixa: calcularValorEmCaixa(caixaInicial, totalE, totalS) - (resumoCofre?.transferidoNoDia ?? 0),
       });
+      return !COFRE_HABILITADO || resumoCofre !== null;
     } catch {
       setEntradas([]);
       setSaidas([]);
       setTodasEntradas([]);
       setTodasSaidas([]);
-      setMetrics({
-        caixaInicial: 0,
-        totalEntradas: 0,
-        totalSaidas: 0,
-        saldoDiario: 0,
-        valorEmCaixa: 0,
-      });
+      setDiaId(null);
+      setCofre(null);
+      setMetrics(null);
+      setErroPainel(true);
+      setAvisoCofre(null);
+      return false;
     } finally {
       setLoading(false);
     }
   }, [aplicarMock]);
 
   useEffect(() => {
-    carregarDados();
+    queueMicrotask(() => { void carregarDados(); });
   }, [carregarDados]);
 
   if (!USE_MOCK_DASHBOARD && !isSupabaseConfigured()) {
@@ -126,12 +147,21 @@ export function Dashboard() {
           <Header />
         </div>
         <div className="w-full lg:w-[28rem] lg:shrink-0">
-          <QuickActions disabled={USE_MOCK_DASHBOARD} />
+          <QuickActions diaId={diaId} disabled={USE_MOCK_DASHBOARD} onTransferirCofre={COFRE_HABILITADO && !loading && !erroPainel && metrics && cofre && diaId ? async (diaOriginal, valor, operacaoId) => { await transferirParaCofre(diaOriginal, valor, operacaoId); const atualizado = await carregarDados(); if (!atualizado) toast.warning("Transferência registrada, mas não foi possível atualizar os saldos. Não repita a operação; tente atualizar o painel."); } : undefined} />
         </div>
       </div>
 
-      <MetricCards metrics={metrics} loading={loading} />
+      {erroPainel && !loading ? (
+        <div role="alert" className="rounded-xl border border-rose-500/30 p-4 text-sm text-rose-300">
+          Não foi possível atualizar o painel. Os saldos estão indisponíveis.
+          <button type="button" onClick={() => void carregarDados()} className="ml-2 font-bold underline">Tentar novamente</button>
+        </div>
+      ) : <MetricCards metrics={metrics} loading={loading} valorCofre={cofre?.total ?? null} avisoCofre={avisoCofre} caixaIndisponivel={COFRE_HABILITADO && !cofre} />}
+      {!loading && !erroPainel && COFRE_HABILITADO && !cofre && (
+        <button type="button" onClick={() => void carregarDados()} className="text-sm font-bold text-amber-400 underline">Tentar atualizar os saldos</button>
+      )}
 
+      {!erroPainel && <>
       <DashboardCharts
         totalEntradas={metrics?.totalEntradas ?? 0}
         totalSaidas={metrics?.totalSaidas ?? 0}
@@ -145,6 +175,7 @@ export function Dashboard() {
         loading={loading}
         onChanged={USE_MOCK_DASHBOARD ? undefined : carregarDados}
       />
+      </>}
     </div>
   );
 }

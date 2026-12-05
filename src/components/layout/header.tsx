@@ -3,8 +3,11 @@
 import { motion } from "framer-motion";
 import { Badge } from "@/components/ui/badge";
 import { LiveClock } from "@/components/layout/live-clock";
+import { useAuth } from "@/components/auth/auth-provider";
+import { toast } from "sonner";
 
 export function Header() {
+  const { logout } = useAuth();
   return (
     <motion.header
       initial={{ opacity: 0, y: -10 }}
@@ -21,6 +24,10 @@ export function Header() {
           </h1>
           <LiveClock />
         </div>
+        <div className="flex items-center gap-2">
+        {process.env.NEXT_PUBLIC_COFRE_ENABLED === "true" && (
+          <button type="button" onClick={() => { void logout().catch(() => toast.error("Não foi possível sair.")); }} className="rounded-lg border border-zinc-700 px-3 py-1 text-sm text-zinc-300">Sair</button>
+        )}
         <Badge
           variant="outline"
           className="border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-emerald-400"
@@ -28,6 +35,7 @@ export function Header() {
           <span className="mr-1.5 inline-block h-2 w-2 animate-pulse rounded-full bg-emerald-400" />
           Por data
         </Badge>
+        </div>
       </div>
     </motion.header>
   );

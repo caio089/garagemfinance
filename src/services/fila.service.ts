@@ -97,21 +97,55 @@ export async function listarHistoricoClientesFila(): Promise<FilaLavagemItem[]> 
 }
 
 /** Altera os dados de um atendimento ainda em andamento. */
-export async function editarDadosFila(original: FilaLavagemItem, params: { nomeCarro: string; nomeProprietario: string; whatsapp: string }): Promise<void> {
+export async function editarDadosFila(original: FilaLavagemItem, params: { nomeCarro: string; nomeProprietario: string; whatsapp: string; servico?: { nome: string; valorBase: number; valorTotal: number; servicoId: string | null } }): Promise<void> {
   const nomeCarro = params.nomeCarro.trim();
   const nome = params.nomeProprietario.trim();
   const whatsapp = params.whatsapp.replace(/\D/g, "").replace(/^55(?=\d{10,11}$)/, "");
   if (!nomeCarro || !nome || whatsapp.length < 10 || whatsapp.length > 11) throw new Error("Preencha carro, cliente e WhatsApp válido.");
   const alterouTelefone = normalizarTelefone(original.whatsapp) !== whatsapp;
   const payload: Record<string, unknown> = { placa: nomeCarro.slice(0, 40), nome_proprietario: nome, whatsapp };
+  if (params.servico) {
+    if (!params.servico.nome.trim() || !Number.isFinite(params.servico.valorBase) || !Number.isFinite(params.servico.valorTotal) || params.servico.valorBase < 0 || params.servico.valorTotal < 0) throw new Error("Confira os serviços e valores informados.");
+    Object.assign(payload, { servico_nome: params.servico.nome, servico_valor_base: params.servico.valorBase, servico_valor: params.servico.valorTotal, servico_lavagem_id: params.servico.servicoId });
+  }
   if (alterouTelefone) {
     payload.cliente_veiculo_id = null;
     if ("cliente_id" in original) payload.cliente_id = null;
   }
-  const { data, error } = await getSupabase().from("fila_lavagem").update(payload)
-    .eq("id", original.id).eq("whatsapp", original.whatsapp).eq("placa", original.placa).eq("nome_proprietario", original.nome_proprietario).in("status", ["aguardando", "em_andamento"]).select("id").maybeSingle();
+  let query = getSupabase().from("fila_lavagem").update(payload)
+    .eq("id", original.id).eq("whatsapp", original.whatsapp).eq("placa", original.placa).eq("nome_proprietario", original.nome_proprietario).eq("servico_nome", original.servico_nome).eq("servico_valor", original.servico_valor).in("status", ["aguardando", "em_andamento"]);
+  if (params.servico) {
+    query = query.eq("servico_valor_base", original.servico_valor_base ?? 0).eq("polimento", Boolean(original.polimento)).eq("servico_extra_valor", original.servico_extra_valor ?? 0);
+    query = original.servico_extra_descricao == null ? query.is("servico_extra_descricao", null) : query.eq("servico_extra_descricao", original.servico_extra_descricao);
+    query = original.servico_lavagem_id == null ? query.is("servico_lavagem_id", null) : query.eq("servico_lavagem_id", original.servico_lavagem_id);
+  }
+  const { data, error } = await query.select("id").maybeSingle();
   if (error) throw error;
   if (!data) throw new Error("O atendimento mudou ou foi finalizado. Atualize a fila antes de editar novamente.");
+}
+
+/** Finalizados só podem ser alterados pela transação financeira autenticada. */
+export async function editarFilaFinalizada(original: FilaLavagemItem, params: { nomeCarro: string; nomeProprietario: string; whatsapp: string; servico?: { nome: string; valorBase: number; valorTotal: number; servicoId: string | null } }): Promise<void> {
+  const { data: auth, error: erroAuth } = await getSupabase().auth.getUser();
+  if (erroAuth || auth.user?.app_metadata?.financeiro !== true) throw new Error("Para editar finalizados, entre com uma conta financeira autorizada no Supabase.");
+  if (!original.entrada_id) throw new Error("Este atendimento não possui entrada vinculada; não é possível editá-lo com segurança.");
+  const telefone = params.whatsapp.replace(/\D/g, "").replace(/^55(?=\d{10,11}$)/, "");
+  if (!params.nomeCarro.trim() || !params.nomeProprietario.trim() || telefone.length < 10 || telefone.length > 11) throw new Error("Preencha carro, cliente e WhatsApp válido.");
+  const servico = params.servico;
+  const { error } = await getSupabase().rpc("editar_fila_finalizada", {
+    p_original: original,
+    p_novo: {
+      carro: params.nomeCarro.trim(), nome: params.nomeProprietario.trim(), whatsapp: telefone,
+      servico_nome: servico?.nome ?? original.servico_nome,
+      servico_valor_base: servico?.valorBase ?? original.servico_valor_base ?? 0,
+      servico_valor: servico?.valorTotal ?? original.servico_valor,
+      servico_lavagem_id: servico ? servico.servicoId : original.servico_lavagem_id,
+    },
+  });
+  if (error) {
+    if (error.code === "PGRST202") throw new Error("A migration de edição de finalizados ainda não foi aplicada.");
+    throw error;
+  }
 }
 
 export async function upsertClienteVeiculo(params: {
@@ -179,6 +213,11 @@ export function montarDescricaoServicoFila(params: {
     partes.push(label);
   }
   return partes.join(" + ");
+}
+
+/** Preserva a diferença histórica, que pode incluir desconto, polimento e extra. */
+export function calcularTotalAposTrocaServico(item: FilaLavagemItem, novaBase: number): number {
+  return Math.round((novaBase + item.servico_valor - Number(item.servico_valor_base ?? 0)) * 100) / 100;
 }
 
 export async function adicionarNaFila(params: {
@@ -275,36 +314,38 @@ export async function adicionarNaFila(params: {
   return mapFila(insertResult.data);
 }
 
-function inicioDoDiaLocalIso(): string {
-  const inicio = new Date();
-  inicio.setHours(0, 0, 0, 0);
-  return inicio.toISOString();
-}
-
-/** Só carros do dia civil atual (agrupa por data/hora do registro). */
+/** Todos os atendimentos ainda ativos, inclusive de dias anteriores. */
 export async function listarFilaAtiva(): Promise<FilaLavagemItem[]> {
-  const { data, error } = await getSupabase()
-    .from("fila_lavagem")
-    .select("*")
-    .in("status", ["aguardando", "em_andamento"])
-    .gte("created_at", inicioDoDiaLocalIso())
-    .order("created_at", { ascending: true });
-
-  if (error) throw error;
-  return (data ?? []).map(mapFila);
+  const resultado: FilaLavagemItem[] = [];
+  for (let inicio = 0; ; inicio += 1000) {
+    const { data, error } = await getSupabase().from("fila_lavagem").select("*").in("status", ["aguardando", "em_andamento"])
+      .order("created_at", { ascending: true }).order("id").range(inicio, inicio + 999);
+    if (error) throw error;
+    resultado.push(...(data ?? []).map(mapFila));
+    if ((data?.length ?? 0) < 1000) return resultado;
+  }
 }
 
-/** Finalizados de hoje (para avisar o cliente no WhatsApp). */
-export async function listarFilaFinalizadosHoje(): Promise<FilaLavagemItem[]> {
-  const { data, error } = await getSupabase()
-    .from("fila_lavagem")
-    .select("*")
-    .eq("status", "finalizado")
-    .gte("finalizado_at", inicioDoDiaLocalIso())
-    .order("finalizado_at", { ascending: false });
-
-  if (error) throw error;
-  return (data ?? []).map(mapFila);
+/** Histórico completo só para sessão financeira verificada; fila pública vê hoje. */
+export async function listarFilaFinalizados(): Promise<FilaLavagemItem[]> {
+  let financeiro = false;
+  try {
+    const { data: auth, error } = await getSupabase().auth.getUser();
+    financeiro = !error && auth.user?.app_metadata?.financeiro === true;
+  } catch {
+    // Sem sessão verificada, mostrar apenas finalizados de hoje.
+  }
+  const inicioHoje = new Date();
+  inicioHoje.setHours(0, 0, 0, 0);
+  const resultado: FilaLavagemItem[] = [];
+  for (let inicio = 0; ; inicio += 1000) {
+    let query = getSupabase().from("fila_lavagem").select("*").eq("status", "finalizado");
+    if (!financeiro) query = query.gte("finalizado_at", inicioHoje.toISOString());
+    const { data, error } = await query.order("finalizado_at", { ascending: false }).order("id").range(inicio, inicio + 999);
+    if (error) throw error;
+    resultado.push(...(data ?? []).map(mapFila));
+    if ((data?.length ?? 0) < 1000) return resultado;
+  }
 }
 
 /** Abre a conversa no WhatsApp sem mensagem pré-preenchida. */

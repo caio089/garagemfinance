@@ -2,6 +2,7 @@ import { calcularCaixaFinal, calcularLucro } from "@/lib/financeiro";
 import { toDateString } from "@/lib/format";
 import { getSupabase } from "@/lib/supabase";
 import type { Dia, ResumoDia } from "@/types";
+import { buscarResumoCofre, COFRE_HABILITADO } from "@/services/cofre.service";
 
 /** Data civil local no formato YYYY-MM-DD. */
 export function dataCivilLocal(ref: Date = new Date()): string {
@@ -92,7 +93,7 @@ export async function obterOuCriarDiaPorData(
  * Usa caixa_final gravado quando existir.
  */
 export async function calcularValorCaixaDoDia(dia: Dia): Promise<number> {
-  if (dia.caixa_final != null) {
+  if (!COFRE_HABILITADO && dia.caixa_final != null) {
     return Number(dia.caixa_final);
   }
 
@@ -110,7 +111,8 @@ export async function calcularValorCaixaDoDia(dia: Dia): Promise<number> {
 
   const totalE = entradas?.reduce((sum, e) => sum + Number(e.valor), 0) ?? 0;
   const totalS = saidas?.reduce((sum, s) => sum + Number(s.valor), 0) ?? 0;
-  return calcularCaixaFinal(Number(dia.caixa_inicial), totalE, totalS);
+  const transferido = COFRE_HABILITADO ? (await buscarResumoCofre(dia.id)).transferidoNoDia : 0;
+  return calcularCaixaFinal(Number(dia.caixa_inicial), totalE, totalS) - transferido;
 }
 
 /** Saldo a carregar como caixa inicial do próximo dia. */
@@ -163,7 +165,8 @@ export async function calcularResumoDia(diaId: string): Promise<ResumoDia> {
   const totalSaidas = saidas?.reduce((sum, s) => sum + Number(s.valor), 0) ?? 0;
   const caixaInicial = Number(dia.caixa_inicial);
   const lucro = calcularLucro(totalEntradas, totalSaidas);
-  const caixaFinal = calcularCaixaFinal(caixaInicial, totalEntradas, totalSaidas);
+  const transferido = COFRE_HABILITADO ? (await buscarResumoCofre(diaId)).transferidoNoDia : 0;
+  const caixaFinal = calcularCaixaFinal(caixaInicial, totalEntradas, totalSaidas) - transferido;
 
   const lavagens = entradas?.filter((e) => e.tipo === "lavagem").length ?? 0;
   const polimentos = entradas?.filter((e) => e.polimento).length ?? 0;

@@ -21,6 +21,7 @@ import { Label } from "@/components/ui/label";
 import { LiveClock } from "@/components/layout/live-clock";
 import {
   formatCurrency,
+  formatDate,
   formatTime,
   maskCurrencyInput,
   parseCurrencyInput,
@@ -32,14 +33,16 @@ import { listarServicosLavagem } from "@/services/servicos-lavagem.service";
 import { normalizarTelefone } from "@/services/clientes.service";
 import {
   adicionarNaFila,
+  calcularTotalAposTrocaServico,
   editarDadosFila,
+  editarFilaFinalizada,
   finalizarItemFila,
   excluirItemFilaFinalizado,
   atualizarStatusFila,
   formatarWhatsappInput,
   linkWhatsappCarroPronto,
   listarFilaAtiva,
-  listarFilaFinalizadosHoje,
+  listarFilaFinalizados,
   MODELO_FILA_LABELS,
   MODELO_FILA_OPCOES,
   type ModeloFila,
@@ -114,6 +117,10 @@ export function FilaPageContent() {
   const [editCarro, setEditCarro] = useState("");
   const [editNome, setEditNome] = useState("");
   const [editWhats, setEditWhats] = useState("");
+  const [editServicos, setEditServicos] = useState<string[]>([]);
+  const [editServicosOriginais, setEditServicosOriginais] = useState<string[]>([]);
+  const [editSufixos, setEditSufixos] = useState<string[]>([]);
+  const [editServicosErro, setEditServicosErro] = useState<string | null>(null);
 
   /** Tipos Hatch/Sedan/SUV/Caminhonete (CS) selecionados */
   const [modelosSelecionados, setModelosSelecionados] = useState<ModeloFila[]>(
@@ -211,7 +218,7 @@ export function FilaPageContent() {
   const carregarListas = useCallback(async () => {
     const [listaAtiva, listaFinalizados] = await Promise.all([
       listarFilaAtiva(),
-      listarFilaFinalizadosHoje(),
+      listarFilaFinalizados(),
     ]);
     setFilaAtiva(listaAtiva);
     setFinalizados(listaFinalizados);
@@ -266,13 +273,55 @@ export function FilaPageContent() {
     setEditCarro(item.placa);
     setEditNome(item.nome_proprietario);
     setEditWhats(formatarWhatsappInput(normalizarTelefone(item.whatsapp)));
+    const partes = item.servico_nome.split(" + ");
+    const sufixos: string[] = [];
+    if (Number(item.servico_extra_valor) > 0) {
+      const extra = item.servico_extra_descricao?.trim() || "Serviço extra";
+      if (partes.at(-1) === extra) sufixos.unshift(partes.pop()!);
+      else { setEditServicosErro("Não foi possível identificar o serviço extra original com segurança."); setEditServicos([]); setEditServicosOriginais([]); setEditSufixos([]); return; }
+    }
+    if (item.polimento) {
+      if (partes.at(-1) === "Polimento") sufixos.unshift(partes.pop()!);
+      else { setEditServicosErro("Não foi possível identificar o polimento original com segurança."); setEditServicos([]); setEditServicosOriginais([]); setEditSufixos([]); return; }
+    }
+    const encontrados: string[] = [];
+    for (const parte of partes) {
+      const modelo = MODELO_FILA_OPCOES.find((op) => op.label === parte);
+      const candidatos = servicosAdicionais.filter((s) => s.nome === parte);
+      const adicional = candidatos[0];
+      if (candidatos.length > 1 || modelo && adicional || !modelo && !adicional) { setEditServicosErro("Há serviços antigos ou duplicados que não podem ser identificados com segurança. Os demais dados ainda podem ser editados."); setEditServicos([]); setEditServicosOriginais([]); setEditSufixos([]); return; }
+      const chave = modelo ? `m:${modelo.value}` : `s:${adicional!.id}`;
+      if (encontrados.includes(chave)) { setEditServicosErro("Há serviços repetidos que não podem ser identificados com segurança."); setEditServicos([]); setEditServicosOriginais([]); setEditSufixos([]); return; }
+      encontrados.push(chave);
+    }
+    if (!encontrados.length || (Number(item.servico_valor_base) === 0 && item.servico_valor > 0)) { setEditServicosErro("O preço base original não está disponível. Os demais dados ainda podem ser editados."); setEditServicos([]); setEditServicosOriginais([]); setEditSufixos([]); return; }
+    setEditServicosErro(null);
+    setEditServicos(encontrados);
+    setEditServicosOriginais(encontrados);
+    setEditSufixos(sufixos);
   };
+
+  const opcoesEdicao = [
+    ...MODELO_FILA_OPCOES.map((op) => ({ chave: `m:${op.value}`, nome: op.label, valor: op.value === "camionete" || op.value === "camionete_dupla" ? precosModelo[op.value] : Number(encontrarServicoPorModelo(servicos, op.value)?.valor ?? precosModelo[op.value]), id: encontrarServicoPorModelo(servicos, op.value)?.id ?? null })),
+    ...servicosAdicionais.filter((s) => servicosAdicionais.filter((outro) => outro.nome === s.nome).length === 1).map((s) => ({ chave: `s:${s.id}`, nome: s.nome, valor: Number(s.valor), id: s.id })),
+  ];
+  const editServicosMudaram = editServicos.length !== editServicosOriginais.length || editServicos.some((id) => !editServicosOriginais.includes(id));
+  const editBase = opcoesEdicao.filter((op) => editServicos.includes(op.chave)).reduce((soma, op) => soma + op.valor, 0);
+  const editTotal = editando ? calcularTotalAposTrocaServico(editando, editBase) : 0;
 
   const salvarEdicao = async () => {
     if (!editando) return;
     setSalvando(true);
     try {
-      await editarDadosFila(editando, { nomeCarro: editCarro, nomeProprietario: editNome, whatsapp: editWhats });
+      let servico: { nome: string; valorBase: number; valorTotal: number; servicoId: string | null } | undefined;
+      if (editServicosMudaram) {
+        if (editServicosErro || !editServicos.length || editTotal < 0) throw new Error("Selecione serviços válidos e confira o valor total.");
+        const selecionados = opcoesEdicao.filter((op) => editServicos.includes(op.chave));
+        servico = { nome: [...selecionados.map((op) => op.nome), ...editSufixos].join(" + "), valorBase: editBase, valorTotal: editTotal, servicoId: selecionados[0]?.id ?? null };
+      }
+      const dados = { nomeCarro: editCarro, nomeProprietario: editNome, whatsapp: editWhats, servico };
+      if (editando.status === "finalizado") await editarFilaFinalizada(editando, dados);
+      else await editarDadosFila(editando, dados);
       setEditando(null);
       await carregarListas();
       toast.success("Dados atualizados.");
@@ -500,7 +549,7 @@ export function FilaPageContent() {
         <div className="space-y-3">
           {finalizados.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-zinc-800 py-12 text-center text-sm text-zinc-600">
-              Nenhum carro finalizado hoje.
+              Nenhum carro finalizado.
             </div>
           ) : (
             finalizados.map((item, index) => (
@@ -518,8 +567,8 @@ export function FilaPageContent() {
                       {item.nome_proprietario}
                     </p>
                     <p className="mt-1 text-xs text-zinc-500">
-                      {item.servico_nome} · finalizado às{" "}
-                      {formatTime(item.finalizado_at ?? item.created_at)}
+                      {item.servico_nome} · finalizado em{" "}
+                      {formatDate(item.finalizado_at ?? item.created_at)} às {formatTime(item.finalizado_at ?? item.created_at)}
                     </p>
                   </div>
                   <span className="shrink-0 rounded-full bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-400">
@@ -528,6 +577,7 @@ export function FilaPageContent() {
                 </div>
 
                 <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                  <button type="button" onClick={() => abrirEdicao(item)} className="rounded-xl bg-zinc-700 px-4 py-3 text-sm font-bold text-white">Editar dados</button>
                   <a
                     href={linkWhatsappCarroPronto(item)}
                     target="_blank"
@@ -560,11 +610,21 @@ export function FilaPageContent() {
       <AnimatePresence>
         {editando && (
           <motion.div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/70 sm:items-center sm:p-4" onClick={() => setEditando(null)}>
-            <div role="dialog" aria-modal="true" aria-label="Editar dados do carro" onClick={(e) => e.stopPropagation()} className="w-full max-w-lg space-y-4 rounded-t-3xl bg-zinc-950 p-5 sm:rounded-3xl">
+            <div role="dialog" aria-modal="true" aria-label="Editar dados do carro" onClick={(e) => e.stopPropagation()} className="max-h-[92vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-t-3xl bg-zinc-950 p-5 sm:rounded-3xl">
               <h2 className="text-lg font-bold text-white">Editar dados do carro</h2>
+              {editando.status === "finalizado" && <p className="text-xs text-amber-300">Finalizados exigem conta financeira autorizada no Supabase e entrada vinculada. Valores de dias anteriores não podem ser alterados sem reconciliar o caixa.</p>}
               <label className="block text-sm text-zinc-400">Nome do carro<input value={editCarro} onChange={(e) => setEditCarro(e.target.value)} className="mt-1 h-12 w-full rounded-xl border border-zinc-700 bg-zinc-900 px-4 text-white" /></label>
               <label className="block text-sm text-zinc-400">Nome do cliente<input value={editNome} onChange={(e) => setEditNome(e.target.value)} className="mt-1 h-12 w-full rounded-xl border border-zinc-700 bg-zinc-900 px-4 text-white" /></label>
               <label className="block text-sm text-zinc-400">WhatsApp<input value={editWhats} onChange={(e) => setEditWhats(formatarWhatsappInput(e.target.value))} type="tel" className="mt-1 h-12 w-full rounded-xl border border-zinc-700 bg-zinc-900 px-4 text-white" /></label>
+              <div className="space-y-2">
+                <p className="text-sm text-zinc-300">Serviços</p>
+                {editServicosErro ? <p role="alert" className="text-sm text-amber-300">{editServicosErro}</p> : <>
+                  <p className="text-xs text-zinc-400">Ao alterar a seleção, os preços atuais serão aplicados. Polimento, extra e ajuste/desconto anterior serão preservados.</p>
+                  <div className="grid grid-cols-2 gap-2">{opcoesEdicao.map((op) => <button key={op.chave} type="button" aria-pressed={editServicos.includes(op.chave)} onClick={() => setEditServicos((atual) => atual.includes(op.chave) ? atual.filter((id) => id !== op.chave) : [...atual, op.chave])} className={cn("rounded-xl border-2 p-3 text-left text-sm", editServicos.includes(op.chave) ? "border-amber-400 text-amber-300" : "border-zinc-800 text-white")}><span className="block font-semibold">{op.nome}</span><span className="text-xs text-zinc-400">{formatCurrency(op.valor)}</span></button>)}</div>
+                  <p className="text-sm text-zinc-300">Total {editServicosMudaram ? "após alteração" : "original"}: <strong className="text-amber-300">{formatCurrency(editServicosMudaram ? editTotal : editando.servico_valor)}</strong></p>
+                  {editServicosMudaram && editTotal < 0 && <p role="alert" className="text-sm text-rose-300">O ajuste anterior deixaria o total negativo. Escolha outros serviços.</p>}
+                </>}
+              </div>
               <div className="flex gap-2"><Button type="button" onClick={() => setEditando(null)} variant="outline">Cancelar</Button><Button type="button" disabled={salvando} onClick={() => void salvarEdicao()}>{salvando ? "Salvando..." : "Salvar"}</Button></div>
             </div>
           </motion.div>
