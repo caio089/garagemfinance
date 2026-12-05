@@ -1,12 +1,12 @@
 import { getSupabase } from "@/lib/supabase";
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@supabase/supabase-js";
 
 export interface ResumoCofre {
   total: number;
   transferidoNoDia: number;
 }
 
-/** Habilitar só após aplicar as migrations e configurar autenticação anônima. */
+/** Habilitar só após aplicar as migrations do cofre. */
 export const COFRE_HABILITADO = process.env.NEXT_PUBLIC_COFRE_ENABLED === "true";
 
 /** Falha fechado se não puder confirmar que o modo legado continua seguro. */
@@ -16,32 +16,12 @@ export async function validarConfiguracaoCofre(): Promise<void> {
   if (data.ativo && !COFRE_HABILITADO) throw new Error("O cofre já recebeu depósitos, mas está desativado nesta versão. Configure o cofre para consultar o caixa com segurança.");
 }
 
-let filaAnonima: SupabaseClient | null = null;
-let iniciandoSessaoFila: Promise<SupabaseClient> | null = null;
-
-/** Reutiliza sessão autenticada ou sessão anônima isolada do login financeiro. */
+/**
+ * As RPCs operacionais do cofre são liberadas para a chave pública pelo banco.
+ * Não criamos sessão de usuário: o app pode operar sem login ou Anonymous Sign-In.
+ */
 export async function obterClienteFilaAutenticado(): Promise<SupabaseClient> {
-  const cliente = getSupabase();
-  const { data, error } = await cliente.auth.getSession();
-  if (error) throw new Error("Não foi possível verificar a sessão Supabase. Tente novamente.");
-  if (data.session) return cliente;
-  if (process.env.NEXT_PUBLIC_FILA_ANON_AUTH_ENABLED !== "true") throw new Error("Configure o acesso anônimo autenticado da fila para usar o cofre.");
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const chave = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
-  if (!url || !chave) throw new Error("Supabase não configurado.");
-  if (!filaAnonima) filaAnonima = createClient(url, chave, { auth: { storageKey: "garagem-fila-anon-auth-v1", persistSession: true, autoRefreshToken: true, detectSessionInUrl: false } });
-  const isolado = filaAnonima;
-  if (!iniciandoSessaoFila) {
-    iniciandoSessaoFila = (async () => {
-      const { data: sessao, error: erroSessao } = await isolado.auth.getSession();
-      if (erroSessao) throw new Error("Não foi possível verificar a sessão anônima da fila.");
-      if (sessao.session) return isolado;
-      const { error: erroAnonimo } = await isolado.auth.signInAnonymously();
-      if (erroAnonimo) throw new Error("Não foi possível iniciar a sessão da fila. Habilite o login anônimo Supabase e verifique seus limites de acesso.");
-      return isolado;
-    })().finally(() => { iniciandoSessaoFila = null; });
-  }
-  return iniciandoSessaoFila;
+  return getSupabase();
 }
 
 export async function garantirDiaAtualComCofre(): Promise<string> {
@@ -62,7 +42,7 @@ export class TransferenciaRecusada extends Error {}
 export async function buscarResumoCofre(diaId: string): Promise<ResumoCofre> {
   const cliente = await obterClienteFilaAutenticado();
   const { data, error } = await cliente.rpc("resumo_cofre_operacional", { p_dia_id: diaId }).single();
-  if (error || !data || typeof data !== "object") throw new Error("Cofre indisponível. Verifique as migrations e a autenticação anônima do Supabase.");
+  if (error || !data || typeof data !== "object") throw new Error("Cofre indisponível. Verifique se as migrations do cofre foram aplicadas.");
   const row = data as { total: number | string; transferido_no_dia: number | string };
   const total = Number(row.total);
   const transferidoNoDia = Number(row.transferido_no_dia);
@@ -83,7 +63,7 @@ export async function transferirParaCofre(diaId: string, valor: number, operacao
       throw new TransferenciaRecusada(error.message);
     }
     if (error.code === "42501" || error.code === "PGRST202" || error.code === "PGRST301") {
-      throw new Error("Configure a migration do cofre e a autenticação anônima do Supabase.");
+      throw new Error("Configure as migrations do cofre no Supabase.");
     }
     throw error;
   }

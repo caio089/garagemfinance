@@ -53,14 +53,14 @@ o marcador de ativação é obrigatório mesmo com o cofre desativado. Confira t
 as migrations anteriores da fila e de clientes. Sem o marcador, os cálculos de caixa
 ficam indisponíveis para evitar um saldo incorreto.
 
-Para usar o cofre sem login administrativo, aplique também a migration
-`20261205214545_cofre_operacional_publico.sql`, habilite Anonymous Sign-Ins no
-projeto Supabase e configure `NEXT_PUBLIC_COFRE_ENABLED=true` e
-`NEXT_PUBLIC_FILA_ANON_AUTH_ENABLED=true` no build. A sessão anônima usa
-armazenamento separado e não substitui uma sessão financeira existente. Qualquer
+Para usar o cofre sem login, aplique também as migrations
+`20261205214545_cofre_operacional_publico.sql` e
+`20261205220000_cofre_sem_autenticacao.sql`, e configure
+`NEXT_PUBLIC_COFRE_ENABLED=true` no build. Não é preciso habilitar Anonymous
+Sign-Ins nem configurar `NEXT_PUBLIC_FILA_ANON_AUTH_ENABLED`. As tabelas seguem
+privadas: a chave pública só pode chamar os RPCs operacionais mínimos. Qualquer
 pessoa com acesso ao aplicativo poderá consultar o saldo e registrar transferências
-para o cofre; limites e CAPTCHA não substituem autenticação de pessoal autorizado.
-A criação de usuários anônimos exige atenção a limites, CAPTCHA e políticas RLS.
+para o cofre; proteja o endereço do app conforme a sua operação.
 
 Depois do primeiro depósito, não desative a flag nem volte para uma versão antiga:
 versões anteriores não consultam o marcador e podem mostrar ou gravar caixa errado.
