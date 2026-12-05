@@ -1,5 +1,5 @@
 import { getSupabase } from "@/lib/supabase";
-import { salvarCliente } from "@/services/clientes.service";
+import { normalizarTelefone, salvarCliente } from "@/services/clientes.service";
 import type { ClienteVeiculo, FilaLavagemItem, FilaLavagemStatus } from "@/types";
 
 export type ModeloFila = "hatch" | "sedan" | "suv" | "camionete" | "camionete_dupla";
@@ -97,14 +97,21 @@ export async function listarHistoricoClientesFila(): Promise<FilaLavagemItem[]> 
 }
 
 /** Altera os dados de um atendimento ainda em andamento. */
-export async function editarDadosFila(id: string, params: { nomeCarro: string }): Promise<void> {
+export async function editarDadosFila(original: FilaLavagemItem, params: { nomeCarro: string; nomeProprietario: string; whatsapp: string }): Promise<void> {
   const nomeCarro = params.nomeCarro.trim();
-  if (!nomeCarro) throw new Error("Informe o nome do carro.");
-  const { data, error } = await getSupabase().from("fila_lavagem").update({
-    placa: nomeCarro.slice(0, 40),
-  }).eq("id", id).in("status", ["aguardando", "em_andamento"]).select("id").maybeSingle();
+  const nome = params.nomeProprietario.trim();
+  const whatsapp = params.whatsapp.replace(/\D/g, "").replace(/^55(?=\d{10,11}$)/, "");
+  if (!nomeCarro || !nome || whatsapp.length < 10 || whatsapp.length > 11) throw new Error("Preencha carro, cliente e WhatsApp válido.");
+  const alterouTelefone = normalizarTelefone(original.whatsapp) !== whatsapp;
+  const payload: Record<string, unknown> = { placa: nomeCarro.slice(0, 40), nome_proprietario: nome, whatsapp };
+  if (alterouTelefone) {
+    payload.cliente_veiculo_id = null;
+    if ("cliente_id" in original) payload.cliente_id = null;
+  }
+  const { data, error } = await getSupabase().from("fila_lavagem").update(payload)
+    .eq("id", original.id).eq("whatsapp", original.whatsapp).eq("placa", original.placa).eq("nome_proprietario", original.nome_proprietario).in("status", ["aguardando", "em_andamento"]).select("id").maybeSingle();
   if (error) throw error;
-  if (!data) throw new Error("O atendimento não está mais em andamento. Atualize a fila.");
+  if (!data) throw new Error("O atendimento mudou ou foi finalizado. Atualize a fila antes de editar novamente.");
 }
 
 export async function upsertClienteVeiculo(params: {
