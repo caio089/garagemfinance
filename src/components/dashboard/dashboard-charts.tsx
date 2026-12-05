@@ -266,6 +266,8 @@ export function DashboardCharts({
   const hasOrigem = origemData.length > 0;
   const hasHora = horaData.length > 0;
   const hasSaidasCat = saidasCat.length > 0;
+  const alturaServicos = Math.max(180, servicosData.length * 44);
+  const alturaSaidas = Math.max(200, saidasCat.length * 42);
 
   const ticketMedio =
     entradas.length > 0 ? totalEntradas / entradas.length : 0;
@@ -454,7 +456,7 @@ export function DashboardCharts({
         >
           {hasServicos ? (
             <div className="flex items-center gap-3">
-              <ResponsiveContainer width="44%" height={180}>
+              <ResponsiveContainer width="44%" height={alturaServicos}>
                 <PieChart>
                   <Pie
                     data={servicosData}
@@ -495,7 +497,7 @@ export function DashboardCharts({
               </ResponsiveContainer>
 
               <div className="flex min-w-0 flex-1 flex-col gap-2.5">
-                {servicosData.slice(0, 5).map((item, index) => {
+                {servicosData.map((item, index) => {
                   const pct =
                     totalServicos > 0
                       ? Math.round((item.valor / totalServicos) * 100)
@@ -609,7 +611,7 @@ export function DashboardCharts({
         >
           {hasSaidasCat ? (
             <>
-              <div className="h-[200px] lg:h-[220px]">
+              <div style={{ height: alturaSaidas }}>
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart
                     data={saidasCat}
@@ -649,7 +651,7 @@ export function DashboardCharts({
                 </ResponsiveContainer>
               </div>
               <ValorResumo
-                items={saidasCat.slice(0, 3).map((s) => ({
+                items={saidasCat.map((s) => ({
                   label: s.name,
                   value: formatCurrency(s.valor),
                   tone: "text-rose-400",
