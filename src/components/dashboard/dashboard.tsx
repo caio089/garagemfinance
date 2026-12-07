@@ -7,7 +7,7 @@ import { MetricCards } from "@/components/dashboard/metric-cards";
 import { RecentMovements } from "@/components/dashboard/recent-movements";
 import { DashboardCharts } from "@/components/dashboard/dashboard-charts";
 import { obterOuCriarDiaPorData } from "@/services/dias.service";
-import { buscarResumoCofre, COFRE_HABILITADO, transferirParaCofre, type ResumoCofre } from "@/services/cofre.service";
+import { buscarHistoricoCofre, buscarResumoCofre, COFRE_HABILITADO, editarUltimoDepositoCofre, transferirParaCofre, type ResumoCofre, type TransferenciaCofre } from "@/services/cofre.service";
 import {
   buscarEntradasDoDia,
   buscarEntradasRecentes,
@@ -42,6 +42,7 @@ export function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [diaId, setDiaId] = useState<string | null>(null);
   const [cofre, setCofre] = useState<ResumoCofre | null>(null);
+  const [historicoCofre, setHistoricoCofre] = useState<TransferenciaCofre[]>([]);
   const [avisoCofre, setAvisoCofre] = useState<string | null>(null);
   const [erroPainel, setErroPainel] = useState(false);
   const [mensagemErroPainel, setMensagemErroPainel] = useState<string | null>(null);
@@ -90,7 +91,9 @@ export function Dashboard() {
       let resumoCofre: ResumoCofre | null = null;
       if (COFRE_HABILITADO) {
         try {
-          resumoCofre = await buscarResumoCofre(dia.id);
+          const [resumo, historico] = await Promise.all([buscarResumoCofre(dia.id), buscarHistoricoCofre()]);
+          resumoCofre = resumo;
+          setHistoricoCofre(historico);
           setAvisoCofre(null);
         } catch (erro) {
           setAvisoCofre(erro instanceof Error ? erro.message : "Cofre indisponível; saldo de caixa não pode ser confirmado.");
@@ -125,6 +128,7 @@ export function Dashboard() {
       setTodasSaidas([]);
       setDiaId(null);
       setCofre(null);
+      setHistoricoCofre([]);
       setMetrics(null);
       setErroPainel(true);
       setMensagemErroPainel(erro instanceof Error ? erro.message : "Não foi possível atualizar o painel. Os saldos estão indisponíveis.");
@@ -150,7 +154,7 @@ export function Dashboard() {
           <Header />
         </div>
         <div className="w-full lg:w-[28rem] lg:shrink-0">
-          <QuickActions diaId={diaId} disabled={USE_MOCK_DASHBOARD} onTransferirCofre={COFRE_HABILITADO && !loading && !erroPainel && metrics && cofre && diaId ? async (diaOriginal, valor, operacaoId) => { await transferirParaCofre(diaOriginal, valor, operacaoId); const atualizado = await carregarDados(); if (!atualizado) toast.warning("Transferência registrada, mas não foi possível atualizar os saldos. Não repita a operação; tente atualizar o painel."); } : undefined} />
+          <QuickActions diaId={diaId} disabled={USE_MOCK_DASHBOARD} historicoCofre={historicoCofre} onTransferirCofre={COFRE_HABILITADO && !loading && !erroPainel && metrics && cofre && diaId ? async (diaOriginal, valor, operacaoId) => { await transferirParaCofre(diaOriginal, valor, operacaoId); const atualizado = await carregarDados(); if (!atualizado) toast.warning("Transferência registrada, mas não foi possível atualizar os saldos. Não repita a operação; tente atualizar o painel."); } : undefined} onEditarUltimoDeposito={COFRE_HABILITADO && !loading && !erroPainel && cofre ? async (operacaoId, valor) => { await editarUltimoDepositoCofre(operacaoId, valor); const atualizado = await carregarDados(); if (!atualizado) toast.warning("Depósito atualizado, mas não foi possível atualizar os saldos. Tente atualizar o painel."); } : undefined} />
         </div>
       </div>
 

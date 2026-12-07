@@ -55,7 +55,8 @@ ficam indisponíveis para evitar um saldo incorreto.
 
 Para usar o cofre sem login, aplique também as migrations
 `20261205214545_cofre_operacional_publico.sql` e
-`20261205220000_cofre_sem_autenticacao.sql`, e configure
+`20261205220000_cofre_sem_autenticacao.sql`,
+`20261207123000_finalizar_fila_publica.sql`, e configure
 `NEXT_PUBLIC_COFRE_ENABLED=true` no build. Não é preciso habilitar Anonymous
 Sign-Ins nem configurar `NEXT_PUBLIC_FILA_ANON_AUTH_ENABLED`. As tabelas seguem
 privadas: a chave pública só pode chamar os RPCs operacionais mínimos. Qualquer

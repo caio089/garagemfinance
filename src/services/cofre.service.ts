@@ -6,6 +6,13 @@ export interface ResumoCofre {
   transferidoNoDia: number;
 }
 
+export interface TransferenciaCofre {
+  id: string;
+  valor: number;
+  createdAt: string;
+  data: string;
+}
+
 /** Habilitar só após aplicar as migrations do cofre. */
 export const COFRE_HABILITADO = process.env.NEXT_PUBLIC_COFRE_ENABLED === "true";
 
@@ -66,5 +73,33 @@ export async function transferirParaCofre(diaId: string, valor: number, operacao
       throw new Error("Configure as migrations do cofre no Supabase.");
     }
     throw error;
+  }
+}
+
+export async function buscarHistoricoCofre(): Promise<TransferenciaCofre[]> {
+  const cliente = await obterClienteFilaAutenticado();
+  const { data, error } = await cliente.rpc("historico_cofre_operacional");
+  if (error || !Array.isArray(data)) throw new Error("Não foi possível carregar o histórico do cofre.");
+  return data.map((item) => {
+    const row = item as { id: unknown; valor: number | string; created_at: unknown; data: unknown };
+    const valor = Number(row.valor);
+    if (typeof row.id !== "string" || typeof row.created_at !== "string" || typeof row.data !== "string" || !Number.isFinite(valor)) {
+      throw new Error("Histórico do cofre inválido.");
+    }
+    return { id: row.id, valor, createdAt: row.created_at, data: row.data };
+  });
+}
+
+export async function editarUltimoDepositoCofre(operacaoId: string, valor: number): Promise<void> {
+  if (!Number.isFinite(valor) || valor <= 0 || Math.abs(valor * 100 - Math.round(valor * 100)) > 1e-7) {
+    throw new Error("Informe um valor válido.");
+  }
+  const cliente = await obterClienteFilaAutenticado();
+  const { error } = await cliente.rpc("editar_ultimo_deposito_cofre", { p_operacao_id: operacaoId, p_valor: valor });
+  if (error) {
+    if (error.code === "42501" || error.code === "PGRST202" || error.code === "PGRST301") {
+      throw new Error("Configure as migrations do cofre no Supabase.");
+    }
+    throw new Error(error.message);
   }
 }
