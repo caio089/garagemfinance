@@ -45,7 +45,6 @@ import {
   linkWhatsappCarroPronto,
   listarFilaAtiva,
   listarFilaFinalizados,
-  MODELO_FILA_LABELS,
   MODELO_FILA_OPCOES,
   type ModeloFila,
 } from "@/services/fila.service";
@@ -68,29 +67,11 @@ function encontrarServicoPorModelo(
   lista: ServicoLavagem[],
   modelo: ModeloFila
 ): ServicoLavagem | null {
-  const aliases: Record<ModeloFila, string[]> = {
-    hatch: ["hatch"],
-    sedan: ["sedan"],
-    suv: ["suv"],
-    camionete_dupla: ["caminhonete (cd)", "camionete (cd)", "cabine dupla"],
-    camionete: [
-      "camionete",
-      "caminhonete",
-      "caminhonete (cs)",
-      "strada",
-      "saveiro",
-      "cabine simples",
-      "pickup",
-    ],
-  };
-  const termos = aliases[modelo];
-  return (
-    lista.find((s) => {
-      const nome = s.nome.toLowerCase();
-      if (modelo === "camionete" && (nome.includes("cabine dupla") || nome.includes("(cd)"))) return false;
-      return termos.some((t) => nome.includes(t));
-    }) ?? null
-  );
+  const opcao = MODELO_FILA_OPCOES.find((op) => op.value === modelo);
+  return lista.find((servico) =>
+    servico.nome.trim().toLocaleLowerCase("pt-BR") ===
+    opcao?.label.toLocaleLowerCase("pt-BR")
+  ) ?? null;
 }
 
 function isServicoDeModelo(servico: ServicoLavagem): boolean {
@@ -125,11 +106,6 @@ export function FilaPageContent() {
   const [editServicosErro, setEditServicosErro] = useState<string | null>(null);
   const [editNovosLegados, setEditNovosLegados] = useState<string[]>([]);
 
-  /** Tipos Hatch/Sedan/SUV/Caminhonete (CS) selecionados */
-  const [modelosSelecionados, setModelosSelecionados] = useState<ModeloFila[]>(
-    []
-  );
-  /** Serviços adicionais cadastrados (além de hatch/suv…) */
   const [servicoExtraIds, setServicoExtraIds] = useState<string[]>([]);
   const [nome, setNome] = useState("");
   const [whatsapp, setWhatsapp] = useState("");
@@ -144,16 +120,9 @@ export function FilaPageContent() {
   );
 
   const servicosAdicionaisSelecionados = useMemo(
-    () => servicosAdicionais.filter((s) => servicoExtraIds.includes(s.id)),
-    [servicosAdicionais, servicoExtraIds]
+    () => servicos.filter((s) => servicoExtraIds.includes(s.id)),
+    [servicos, servicoExtraIds]
   );
-
-  const valorModelos = useMemo(() => {
-    return modelosSelecionados.reduce((sum, modelo) => {
-      const match = encontrarServicoPorModelo(servicos, modelo);
-      return sum + (modelo === "camionete" || modelo === "camionete_dupla" ? precosModelo[modelo] : match ? Number(match.valor) : precosModelo[modelo] ?? 0);
-    }, 0);
-  }, [modelosSelecionados, servicos, precosModelo]);
 
   const valorAdicionais = useMemo(
     () =>
@@ -164,31 +133,18 @@ export function FilaPageContent() {
     [servicosAdicionaisSelecionados]
   );
 
-  const valorBaseServicos = valorModelos + valorAdicionais;
+  const valorBaseServicos = valorAdicionais;
 
   const nomesServicos = useMemo(() => {
     const partes = [
-      ...modelosSelecionados.map((m) => MODELO_FILA_LABELS[m]),
       ...servicosAdicionaisSelecionados.map((s) => s.nome),
     ];
     return partes.join(" + ") || "—";
-  }, [modelosSelecionados, servicosAdicionaisSelecionados]);
+  }, [servicosAdicionaisSelecionados]);
 
   const servicoLavagemIdPrincipal = useMemo(() => {
-    for (const modelo of modelosSelecionados) {
-      const match = encontrarServicoPorModelo(servicos, modelo);
-      if (match) return match.id;
-    }
     return servicosAdicionaisSelecionados[0]?.id ?? null;
-  }, [modelosSelecionados, servicos, servicosAdicionaisSelecionados]);
-
-  const alternarModelo = (modelo: ModeloFila) => {
-    setModelosSelecionados((atual) =>
-      atual.includes(modelo)
-        ? atual.filter((m) => m !== modelo)
-        : [...atual, modelo]
-    );
-  };
+  }, [servicosAdicionaisSelecionados]);
 
   const alternarServicoExtra = (id: string) => {
     setServicoExtraIds((atual) =>
@@ -199,7 +155,7 @@ export function FilaPageContent() {
   const servicoExtra = parseCurrencyInput(servicoExtraInput);
 
   const { total: valorTotal } = useMemo(() => {
-    if (modelosSelecionados.length === 0 && valorAdicionais === 0) {
+    if (servicosAdicionaisSelecionados.length === 0) {
       return { base: 0, total: 0, extra: 0 };
     }
     return calcularValorLavagem(
@@ -210,8 +166,7 @@ export function FilaPageContent() {
       servicoExtra
     );
   }, [
-    modelosSelecionados.length,
-    valorAdicionais,
+    servicosAdicionaisSelecionados.length,
     valorBaseServicos,
     polimento,
     precoPolimento,
@@ -241,7 +196,7 @@ export function FilaPageContent() {
         hatch: Number(precos.hatch) || 55,
         sedan: Number(precos.sedan) || 55,
         suv: Number(precos.suv) || 70,
-        camionete: 60,
+        camionete: Number(precos.camionete),
         camionete_dupla: 80,
       });
     } catch (err) {
@@ -260,8 +215,32 @@ export function FilaPageContent() {
     void carregarBase();
   }, [carregarBase]);
 
+  const abrirCadastro = async () => {
+    setSalvando(true);
+    try {
+      const [listaServicos, precos] = await Promise.all([
+        listarServicosLavagem(true),
+        buscarPrecosLavagem(),
+      ]);
+      setServicos(listaServicos);
+      setPrecoPolimento(precos.polimento);
+      setPrecosModelo((atual) => ({
+        ...atual,
+        hatch: precos.hatch,
+        sedan: precos.sedan,
+        suv: precos.suv,
+        camionete: precos.camionete,
+      }));
+      limparFormulario();
+      setMostrarCadastro(true);
+    } catch (err) {
+      toast.error(mensagemDoErro(err, "Erro ao carregar os serviços cadastrados."));
+    } finally {
+      setSalvando(false);
+    }
+  };
+
   const limparFormulario = () => {
-    setModelosSelecionados([]);
     setServicoExtraIds([]);
     setNome("");
     setWhatsapp("");
@@ -306,7 +285,7 @@ export function FilaPageContent() {
   };
 
   const opcoesEdicao = [
-    ...MODELO_FILA_OPCOES.map((op) => ({ chave: `m:${op.value}`, nome: op.label, valor: op.value === "camionete" || op.value === "camionete_dupla" ? precosModelo[op.value] : Number(encontrarServicoPorModelo(servicos, op.value)?.valor ?? precosModelo[op.value]), id: encontrarServicoPorModelo(servicos, op.value)?.id ?? null })),
+    ...MODELO_FILA_OPCOES.map((op) => ({ chave: `m:${op.value}`, nome: op.label, valor: Number(encontrarServicoPorModelo(servicos, op.value)?.valor ?? precosModelo[op.value]), id: encontrarServicoPorModelo(servicos, op.value)?.id ?? null })),
     ...servicosAdicionais.filter((s) => servicosAdicionais.filter((outro) => outro.nome === s.nome).length === 1).map((s) => ({ chave: `s:${s.id}`, nome: s.nome, valor: Number(s.valor), id: s.id })),
   ];
   const editServicosMudaram = editServicos.length !== editServicosOriginais.length || editServicos.some((id) => !editServicosOriginais.includes(id));
@@ -348,8 +327,8 @@ export function FilaPageContent() {
   };
 
   const handleSubmit = async () => {
-    if (modelosSelecionados.length === 0 && servicosAdicionaisSelecionados.length === 0) {
-      toast.error("Selecione ao menos um tipo de serviço (Hatch, Sedan…).");
+    if (servicosAdicionaisSelecionados.length === 0) {
+      toast.error("Selecione ao menos um serviço.");
       return;
     }
     if (!nome.trim()) {
@@ -468,7 +447,8 @@ export function FilaPageContent() {
 
         <Button
           type="button"
-          onClick={() => setMostrarCadastro(true)}
+          onClick={() => void abrirCadastro()}
+          disabled={salvando}
           className="h-12 shrink-0 rounded-xl bg-amber-400 px-5 text-base font-bold text-black hover:bg-amber-300"
         >
           <Plus className="mr-1.5 h-5 w-5" />
@@ -694,80 +674,29 @@ export function FilaPageContent() {
                     </span>
                   </Label>
                   <div className="grid grid-cols-2 gap-2">
-                    {MODELO_FILA_OPCOES.map((op) => {
-                      const ativo = modelosSelecionados.includes(op.value);
-                      const preco =
-                        (op.value === "camionete" || op.value === "camionete_dupla" ? undefined : encontrarServicoPorModelo(servicos, op.value)?.valor) ??
-                        precosModelo[op.value];
+                    {servicos.map((servico) => {
+                      const ativo = servicoExtraIds.includes(servico.id);
                       return (
                         <button
-                          key={op.value}
+                          key={servico.id}
                           type="button"
-                          onClick={() => alternarModelo(op.value)}
+                          aria-pressed={ativo}
+                          onClick={() => alternarServicoExtra(servico.id)}
                           className={cn(
                             "flex min-h-[4.5rem] flex-col items-center justify-center gap-1 rounded-xl border-2 px-3 py-3 transition-all",
-                            ativo
-                              ? "border-amber-400 bg-amber-400/10"
-                              : "border-zinc-800 bg-zinc-900"
+                            ativo ? "border-amber-400 bg-amber-400/10 text-amber-300" : "border-zinc-800 bg-zinc-900 text-white"
                           )}
                         >
-                          <span
-                            className={cn(
-                              "text-sm font-bold",
-                              ativo ? "text-amber-300" : "text-white"
-                            )}
-                          >
-                            {op.label}
-                          </span>
-                          <span className="text-xs font-semibold text-zinc-500">
-                            {formatCurrency(preco)}
-                          </span>
+                          <span className="text-sm font-bold">{servico.nome}</span>
+                          <span className="text-xs font-semibold text-zinc-500">{formatCurrency(servico.valor)}</span>
                         </button>
                       );
                     })}
                   </div>
+                  {servicos.length === 0 && (
+                    <p className="text-sm text-zinc-400">Cadastre um serviço na página de Cadastro para adicionar um carro à fila.</p>
+                  )}
                 </div>
-
-                {servicosAdicionais.length > 0 && (
-                  <div className="space-y-2">
-                    <Label className="text-zinc-400">
-                      Serviços adicionais{" "}
-                      <span className="font-normal text-zinc-500">
-                        (opcional)
-                      </span>
-                    </Label>
-                    <div className="space-y-2">
-                      {servicosAdicionais.map((servico) => {
-                        const ativo = servicoExtraIds.includes(servico.id);
-                        return (
-                          <button
-                            key={servico.id}
-                            type="button"
-                            onClick={() => alternarServicoExtra(servico.id)}
-                            className={cn(
-                              "flex min-h-12 w-full items-center justify-between rounded-xl border-2 px-4 py-3 transition-all",
-                              ativo
-                                ? "border-amber-400 bg-amber-400/10"
-                                : "border-zinc-800 bg-zinc-900"
-                            )}
-                          >
-                            <span
-                              className={cn(
-                                "font-semibold",
-                                ativo ? "text-amber-300" : "text-white"
-                              )}
-                            >
-                              {servico.nome}
-                            </span>
-                            <span className="text-sm font-bold text-zinc-400">
-                              {formatCurrency(servico.valor)}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
 
                 <div className="space-y-2">
                   <Label className="text-zinc-400">Deseja polimento?</Label>
@@ -910,8 +839,7 @@ export function FilaPageContent() {
                   onClick={handleSubmit}
                   disabled={
                     salvando ||
-                    (modelosSelecionados.length === 0 &&
-                      servicosAdicionaisSelecionados.length === 0)
+                    servicosAdicionaisSelecionados.length === 0
                   }
                   className="h-12 w-full rounded-xl bg-amber-400 text-base font-bold text-black hover:bg-amber-300"
                 >
