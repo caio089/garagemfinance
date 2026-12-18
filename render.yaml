@@ -5,12 +5,9 @@ services:
     buildCommand: npm ci && npm run build
     staticPublishPath: ./out
     routes:
-      - type: rewrite
+      - type: redirect
         source: /filagaragem
-        destination: /filagaragem/index.html
-      - type: rewrite
-        source: /filagaragem/
-        destination: /filagaragem/index.html
+        destination: /filagaragem/
     envVars:
       - key: NODE_VERSION
         value: "20"
