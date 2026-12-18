@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import Script from "next/script";
 import { Outfit, JetBrains_Mono } from "next/font/google";
 import { SiteShell } from "@/components/layout/site-shell";
 import { AuthProvider } from "@/components/auth/auth-provider";
@@ -47,6 +48,9 @@ export default function RootLayout({
       lang="pt-BR"
       className={`${outfit.variable} ${outfitHeading.variable} ${jetbrainsMono.variable} dark h-full`}
     >
+      <Script id="filagaragem-trailing-slash" strategy="beforeInteractive">
+        {`if (location.pathname === "/filagaragem") location.replace("/filagaragem/" + location.search + location.hash);`}
+      </Script>
       <body className="ambient-bg min-h-full font-sans text-foreground antialiased">
         <AuthProvider>
           <SiteShell>{children}</SiteShell>
